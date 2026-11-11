@@ -8,6 +8,7 @@ import {
 } from './_account-utils.mjs';
 import {
   deleteAccountAliases,
+  deleteEuchreStagingEnrollment,
   listAccountAliases,
 } from './_shared-account-utils.mjs';
 
@@ -306,8 +307,10 @@ async function revokeSharedAuthorizations(identity, options) {
 
     const suffix = blob.key.slice('codes/'.length);
 
+    // Keep an anonymous revocation claim: an edge may still serve the deleted
+    // code for up to 60 seconds. Removing its claim would make it redeemable.
+    await store.setJSON(`claims/${suffix}`, { revoked: true });
     await store.delete(blob.key);
-    await store.delete(`claims/${suffix}`).catch(() => {});
     deleted += 1;
   }
 
@@ -337,6 +340,12 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
     },
     options,
   );
+
+  // Enrollment is part of the canonical account's privacy footprint. A failed
+  // removal must leave account deletion retryable rather than report success.
+  await deleteEuchreStagingEnrollment(canonical, {
+    store: resolveStore(options, 'shared-account-euchre-staging-enrollments'),
+  });
 
   // The live Friends authority remains disabled until a transactional central
   // store is approved. Keeping this dependency injectable lets the deletion

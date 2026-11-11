@@ -25,8 +25,9 @@ class MemoryStore {
   }
 
   async setJSON(key, value, options = {}) {
-    if (options.onlyIfNew && this.records.has(key)) throw new Error('Record exists');
+    if (options.onlyIfNew && this.records.has(key)) return { modified: false };
     this.records.set(key, structuredClone(value));
+    return { modified: true };
   }
 
   async list(options = {}) {

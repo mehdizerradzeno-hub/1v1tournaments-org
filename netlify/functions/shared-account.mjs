@@ -10,6 +10,7 @@ import {
   validateGameAuthorizationCaller,
   enrollEuchreStagingAccount,
   approvedEuchreStagingIdentityKeys,
+  euchreStagingIdentity,
 } from './_shared-account-utils.mjs';
 
 const headers = {
@@ -17,6 +18,7 @@ const headers = {
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Origin': '*',
   'Content-Type': 'application/json',
+  'Cache-Control': 'no-store',
 };
 
 function json(statusCode, body) {
@@ -54,7 +56,9 @@ export async function handleSharedAccountRequest(event, dependencies = {}) {
   }
 
   const payload = parseBody(event);
-  if (!payload) return json(400, { error: 'Shared account payload must be valid JSON.' });
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return json(400, { error: 'Shared account payload must be a JSON object.' });
+  }
 
   if (payload.action === 'issue-game-authorization') {
     const account = await resolveAccount(event);
@@ -91,17 +95,32 @@ export async function handleSharedAccountRequest(event, dependencies = {}) {
       ? 'production'
       : validated.environment;
 
-    const identity = await exchangeAuthorization(
+    if (payload.environment != null && payload.environment !== environment) {
+      throw new SharedAccountContractError('Game credentials belong to a different environment.', 403, 'wrong_environment');
+    }
+
+    let identity = await exchangeAuthorization(
       payload.authorizationCode,
       audience,
       { environment },
     );
 
     if (audience === 'euchre' && environment === 'staging') {
+      // Recheck the authoritative account after consuming the code. A stale
+      // code snapshot must not reenroll a missing, deleted, or unverified user.
+      const current = await resolveGameIdentities(
+        [identity.canonicalAccountId], audience, { canonicalOnly: true },
+      );
+      identity = euchreStagingIdentity(current.find(
+        (value) => value.canonicalAccountId === identity.canonicalAccountId,
+      ));
       await enrollStagingAccount(identity);
     }
 
-    return json(200, { ok: true, identity });
+    return json(200, {
+      ok: true, identity,
+      ...(audience === 'euchre' && environment === 'staging' ? { environment: 'staging' } : {}),
+    });
   }
 
   if (payload.action === 'resolve-game-identities') {
@@ -119,12 +138,25 @@ export async function handleSharedAccountRequest(event, dependencies = {}) {
       ? 'production'
       : validated.environment;
 
+    if (payload.environment != null && payload.environment !== environment) {
+      throw new SharedAccountContractError('Game credentials belong to a different environment.', 403, 'wrong_environment');
+    }
+
     const identityKeys = audience === 'euchre' && environment === 'staging'
       ? await approvedStagingKeys(payload.identityKeys)
       : payload.identityKeys;
 
-    const identities = await resolveGameIdentities(identityKeys, audience);
-    return json(200, { ok: true, identities });
+    const staging = audience === 'euchre' && environment === 'staging';
+    let identities = await resolveGameIdentities(
+      identityKeys, audience, ...(staging ? [{ canonicalOnly: true }] : []),
+    );
+    if (staging) {
+      const approved = new Set(identityKeys);
+      identities = identities
+        .filter((identity) => approved.has(identity.canonicalAccountId))
+        .map(euchreStagingIdentity);
+    }
+    return json(200, { ok: true, identities, ...(staging ? { environment: 'staging' } : {}) });
   }
 
   return json(400, { error: 'Choose a supported shared account action.' });

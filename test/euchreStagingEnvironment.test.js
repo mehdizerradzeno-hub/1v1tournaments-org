@@ -41,15 +41,21 @@ test('Hub request handler isolates production and staging Euchre codes', async (
       },
       async setJSON(key, value, options = {}) {
         if (options.onlyIfNew && records.has(key)) {
-          throw new Error('already exists');
+          return { modified: false };
         }
         records.set(key, value);
+        return { modified: true };
       },
     };
 
     const identity = {
       protocolVersion: '2026-08-04',
       canonicalAccountId: 'fixture-euchre-player',
+      emailVerified: true,
+      emailVerification: {
+        protocolVersion: '2026-10-30-email-challenge-1',
+        status: 'verified', method: 'email-code', verifiedAt: '2026-10-01T00:00:00.000Z',
+      },
     };
 
     let sequence = 0;
@@ -65,6 +71,7 @@ test('Hub request handler isolates production and staging Euchre codes', async (
         keys.filter(key => enrolledAccounts.has(key)),
       getAccountFromEvent: async () => identity,
       sharedIdentityForAccount: async () => identity,
+      resolveGameAccountIdentities: async () => [identity],
       createGameAuthorization: (account, audience, options) =>
         createGameAuthorization(account, audience, {
           ...options,

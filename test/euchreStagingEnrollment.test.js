@@ -26,6 +26,11 @@ function memoryStore() {
 const alice = {
   protocolVersion: '2026-08-04',
   canonicalAccountId: 'acct-staging-alice',
+  emailVerified: true,
+  emailVerification: {
+    protocolVersion: '2026-10-30-email-challenge-1', status: 'verified',
+    method: 'email-code', verifiedAt: '2026-10-01T00:00:00.000Z',
+  },
 };
 
 const bob = {
@@ -171,6 +176,7 @@ test('Enrollment storage failure prevents a successful exchange response', async
         environment: 'staging',
       }),
       exchangeGameAuthorization: async () => alice,
+      resolveGameAccountIdentities: async () => [alice],
       enrollEuchreStagingAccount: async () => {
         throw new Error('storage unavailable');
       },

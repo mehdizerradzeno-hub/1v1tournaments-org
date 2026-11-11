@@ -33,6 +33,7 @@ export class PlayerUsernameError extends Error {
 
 export function getStoreWithFallback(name, options = {}) {
   const createStore = options.getStore || getStore;
+  const transport = options.fetch ? { fetch: options.fetch } : {};
   const siteID = options.siteID || process.env.BLOBS_SITE_ID || process.env.NETLIFY_SITE_ID;
   const token = options.token || process.env.BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN;
 
@@ -40,10 +41,10 @@ export function getStoreWithFallback(name, options = {}) {
     // Netlify's connected runtime context includes the uncached edge URL that
     // strong-consistency reads require. Prefer it even when credential env
     // variables are also present.
-    return createStore(name);
+    return createStore(options.fetch ? { name, ...transport } : name);
   } catch (error) {
     if (siteID && token) {
-      return createStore({ name, siteID, token });
+      return createStore({ name, siteID, token, ...transport });
     }
 
     throw error;

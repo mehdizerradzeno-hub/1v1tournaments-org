@@ -28,7 +28,7 @@ class MemoryStore {
     return data ? { data, etag: `version-${this.version}` } : null;
   }
   async setJSON(key, value, options = {}) {
-    if (options.onlyIfNew && this.records.has(key)) throw new Error('already exists');
+    if (options.onlyIfNew && this.records.has(key)) return { modified: false };
     if (options.onlyIfMatch && options.onlyIfMatch !== `version-${this.version}`) return { modified: false };
     this.records.set(key, structuredClone(value));
     this.version += 1;

@@ -1,12 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
-import { emailVerificationForAccount } from './_email-verification.mjs';
+import { EMAIL_VERIFICATION_PROTOCOL_VERSION, emailVerificationForAccount } from './_email-verification.mjs';
+import { sharedAccountStore } from './_shared-account-store.mjs';
 
 import {
   accountCanonicalId,
   cleanText,
-  getStoreWithFallback,
   hasClaimedPlayerUsername,
+  isAccountDeleted,
   listAccountsByCanonicalIds,
   playerUsernameForAccount,
 } from './_account-utils.mjs';
@@ -41,7 +42,7 @@ function hashKey(value) {
 }
 
 function resolveStore(store, name) {
-  return store || getStoreWithFallback(name);
+  return store || sharedAccountStore(name);
 }
 
 export function normalizeGameAudience(value) {
@@ -81,6 +82,40 @@ function euchreStagingEnrollmentKey(canonicalAccountId) {
   return `accounts/${hashKey(canonicalAccountId)}.json`;
 }
 
+export function euchreStagingIdentity(identity) {
+  if (
+    identity?.protocolVersion !== SHARED_IDENTITY_PROTOCOL_VERSION
+    || !cleanText(identity?.canonicalAccountId)
+    || identity.emailVerified !== true
+    || identity.emailVerification?.protocolVersion !== EMAIL_VERIFICATION_PROTOCOL_VERSION
+    || identity.emailVerification?.status !== 'verified'
+    || identity.emailVerification?.method !== 'email-code'
+    || !Number.isFinite(Date.parse(identity.emailVerification?.verifiedAt))
+    || Date.parse(identity.emailVerification.verifiedAt) > Date.now()
+  ) {
+    throw new SharedAccountContractError(
+      'Verify your Hub email before entering Euchre staging.',
+      403,
+      'staging_verification_required',
+    );
+  }
+  // A staging service does not need production Spades/Gin account linkages.
+  return {
+    protocolVersion: identity.protocolVersion,
+    canonicalAccountId: identity.canonicalAccountId,
+    displayName: identity.displayName,
+    handle: identity.handle,
+    emailVerified: true,
+    emailVerification: {
+      protocolVersion: identity.emailVerification.protocolVersion,
+      status: 'verified',
+      method: 'email-code',
+      verifiedAt: identity.emailVerification.verifiedAt,
+    },
+    aliases: [],
+  };
+}
+
 export async function enrollEuchreStagingAccount(identity, options = {}) {
   const canonicalAccountId = cleanText(identity?.canonicalAccountId);
 
@@ -96,6 +131,8 @@ export async function enrollEuchreStagingAccount(identity, options = {}) {
     );
   }
 
+  euchreStagingIdentity(identity);
+
   const store = resolveStore(
     options.store,
     EUCHRE_STAGING_ENROLLMENT_STORE_NAME,
@@ -107,6 +144,13 @@ export async function enrollEuchreStagingAccount(identity, options = {}) {
   );
 
   return canonicalAccountId;
+}
+
+export async function deleteEuchreStagingEnrollment(canonicalAccountId, options = {}) {
+  const canonicalId = cleanText(canonicalAccountId);
+  if (!canonicalId) return;
+  const store = resolveStore(options.store, EUCHRE_STAGING_ENROLLMENT_STORE_NAME);
+  await store.delete(euchreStagingEnrollmentKey(canonicalId));
 }
 
 export async function approvedEuchreStagingIdentityKeys(
@@ -236,13 +280,14 @@ export async function addAccountAlias(account, aliasValue, options = {}) {
   };
 
   try {
-    await store.setJSON(key, record, {
+    const result = await store.setJSON(key, record, {
       onlyIfNew: true,
       metadata: {
         provider: alias.provider,
         canonicalAccountId,
       },
     });
+    if (result?.modified === false) throw new Error('Alias reservation exists.');
   } catch {
     const racedRecord = await store.get(key, { type: 'json' });
     if (cleanText(racedRecord?.canonicalAccountId) === canonicalAccountId) {
@@ -281,7 +326,7 @@ export async function sharedIdentityForAccount(account, options = {}) {
     handle,
     emailVerified: account.emailVerified !== false,
     emailVerification: emailVerificationForAccount(account),
-    aliases: await listAccountAliases(canonicalAccountId, options),
+    aliases: options.skipAliases ? [] : await listAccountAliases(canonicalAccountId, options),
   };
 }
 
@@ -322,7 +367,7 @@ export async function resolveGameAccountIdentities(identityKeysValue, audienceVa
   }
   if (!identityKeys.length) return [];
 
-  const aliasPairs = await Promise.all(identityKeys.map(async (identityKeyValue) => [
+  const aliasPairs = options.canonicalOnly ? [] : await Promise.all(identityKeys.map(async (identityKeyValue) => [
     identityKeyValue,
     await lookupCanonicalAccountByAlias(audience, identityKeyValue, {
       store: options.aliasStore,
@@ -348,9 +393,13 @@ export async function resolveGameAccountIdentities(identityKeysValue, audienceVa
     const canonicalAccountId = canonicalByIdentityKey.get(identityKeyValue) || identityKeyValue;
     if (resolvedCanonicalIds.has(canonicalAccountId)) continue;
     const account = accountByCanonicalId.get(canonicalAccountId);
-    if (!account) continue;
+    if (!account || (options.canonicalOnly && (account.deletedAt || account.status === 'deleted'))) continue;
+    if (options.canonicalOnly && await isAccountDeleted(account.id || canonicalAccountId, {
+      store: options.deletionStore,
+    })) continue;
     const identity = await sharedIdentityForAccount(account, {
       store: options.aliasStore,
+      skipAliases: options.canonicalOnly,
     });
     if (!identity) continue;
     identities.push(identity);
@@ -369,6 +418,13 @@ export async function createGameAuthorization(identity, audienceValue, options =
     throw new SharedAccountContractError('A current canonical identity is required.', 400, 'invalid_identity');
   }
 
+  if (options.environment != null && options.environment !== 'production'
+    && !(audience === 'euchre' && options.environment === 'staging')) {
+    throw new SharedAccountContractError('Unsupported game authorization environment.', 400, 'invalid_environment');
+  }
+  const authorizationIdentity = audience === 'euchre' && options.environment === 'staging'
+    ? euchreStagingIdentity(identity)
+    : identity;
   const store = resolveStore(options.store, AUTHORIZATION_STORE_NAME);
   const authorizationCode = (options.codeFactory || (() => randomBytes(32).toString('base64url')))();
   const now = Number(options.now ?? Date.now());
@@ -381,12 +437,12 @@ export async function createGameAuthorization(identity, audienceValue, options =
         ? 'staging'
         : 'production',
     } : {}),
-    identity,
+    identity: authorizationIdentity,
     issuedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + ttlMs).toISOString(),
   };
 
-  await store.setJSON(authorizationKey(authorizationCode), record, {
+  const result = await store.setJSON(authorizationKey(authorizationCode), record, {
     onlyIfNew: true,
     metadata: {
       audience,
@@ -394,6 +450,9 @@ export async function createGameAuthorization(identity, audienceValue, options =
       expiresAt: record.expiresAt,
     },
   });
+  if (result?.modified === false) {
+    throw new SharedAccountContractError('Account authorization could not be issued. Try again.', 503, 'authorization_collision');
+  }
 
   return {
     protocolVersion: SHARED_IDENTITY_PROTOCOL_VERSION,
@@ -435,20 +494,36 @@ export async function exchangeGameAuthorization(authorizationCode, audienceValue
     }
   }
 
-  if (new Date(record.expiresAt).getTime() <= Number(options.now ?? Date.now())) {
+  if (
+    record.protocolVersion !== SHARED_IDENTITY_PROTOCOL_VERSION
+    || record.identity?.protocolVersion !== SHARED_IDENTITY_PROTOCOL_VERSION
+    || !cleanText(record.identity?.canonicalAccountId)
+  ) {
+    throw new SharedAccountContractError('That account authorization is invalid.', 401, 'invalid_authorization');
+  }
+  const expiresAt = Date.parse(record.expiresAt);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Number(options.now ?? Date.now())) {
     throw new SharedAccountContractError('That account authorization expired.', 401, 'authorization_expired');
   }
 
+  const identity = audience === 'euchre' && options.environment === 'staging'
+    ? euchreStagingIdentity(record.identity)
+    : record.identity;
+
+  let claim;
   try {
-    await store.setJSON(authorizationClaimKey(code), {
+    claim = await store.setJSON(authorizationClaimKey(code), {
       audience,
       claimedAt: new Date(options.now ?? Date.now()).toISOString(),
     }, { onlyIfNew: true });
   } catch {
+    throw new SharedAccountContractError('Account authorization storage is temporarily unavailable. Try again.', 503, 'authorization_storage_unavailable');
+  }
+  if (claim?.modified === false) {
     throw new SharedAccountContractError('That account authorization was already used.', 409, 'authorization_replayed');
   }
 
-  return record.identity;
+  return identity;
 }
 
 function configuredGameSecret(audience) {

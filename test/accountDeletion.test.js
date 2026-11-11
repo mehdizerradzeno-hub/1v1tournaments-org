@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 
 import {
   deleteCanonicalAccountFootprint,
 } from '../netlify/functions/_account-deletion.mjs';
+import { createGameAuthorization, exchangeGameAuthorization } from '../netlify/functions/_shared-account-utils.mjs';
 
 class MemoryStore {
   constructor(records = {}) {
@@ -20,8 +22,10 @@ class MemoryStore {
     return value == null ? null : structuredClone(value);
   }
 
-  async setJSON(key, value) {
+  async setJSON(key, value, options = {}) {
+    if (options.onlyIfNew && this.records.has(key)) return { modified: false };
     this.records.set(key, structuredClone(value));
+    return { modified: true };
   }
 
   async list({ prefix = '' } = {}) {
@@ -47,6 +51,12 @@ const account = {
 
 function stores() {
   return {
+    'shared-account-euchre-staging-enrollments': new MemoryStore({
+      [`accounts/${createHash('sha256').update(account.canonicalAccountId).digest('hex')}.json`]: {
+        canonicalAccountId: account.canonicalAccountId,
+      },
+      'accounts/other.json': { canonicalAccountId: 'acct_other' },
+    }),
     'shared-account-aliases': new MemoryStore({
       'by-alias/spades/target.json': {
         provider: 'spades',
@@ -252,9 +262,13 @@ test(
       null,
     );
 
-    assert.equal(
+    assert.deepEqual(
       await authorizationStore.get('claims/target-code'),
-      null,
+      { revoked: true },
+    );
+    assert.deepEqual(
+      [...testStores['shared-account-euchre-staging-enrollments'].records.values()],
+      [{ canonicalAccountId: 'acct_other' }],
     );
 
     assert.ok(
@@ -362,6 +376,50 @@ test(
     );
   },
 );
+
+test('deletion revokes an unconsumed code even when an edge still serves its snapshot', async () => {
+  const testStores = stores();
+  const store = testStores['shared-account-authorizations'];
+  const identity = { protocolVersion: '2026-08-04', canonicalAccountId: account.id };
+  const issued = await createGameAuthorization(identity, 'euchre', {
+    store, now: 1000, codeFactory: () => 'fixture-pending-deletion-code',
+  });
+  const codeKey = `codes/${createHash('sha256').update(issued.authorizationCode).digest('hex')}.json`;
+  const staleSnapshot = await store.get(codeKey);
+  await deleteCanonicalAccountFootprint(account, {
+    stores: testStores, syncSpadesDeletion: async () => ({ ok: true }),
+  });
+  assert.equal(await store.get(codeKey), null);
+  const get = store.get.bind(store);
+  store.get = async (key) => key === codeKey ? structuredClone(staleSnapshot) : get(key);
+  await assert.rejects(
+    exchangeGameAuthorization(issued.authorizationCode, 'euchre', { store, now: 2000 }),
+    (error) => error.code === 'authorization_replayed',
+  );
+});
+
+test('staging enrollment cleanup failure leaves canonical deletion retryable', async () => {
+  const testStores = stores();
+  testStores['shared-account-euchre-staging-enrollments'].delete = async () => {
+    throw new Error('fixture enrollment storage unavailable');
+  };
+  await assert.rejects(deleteCanonicalAccountFootprint(account, {
+    stores: testStores, syncSpadesDeletion: async () => ({ ok: true }),
+  }), /enrollment storage unavailable/);
+  assert.ok(await testStores['shared-account-aliases'].get('by-alias/spades/target.json'));
+  assert.ok(await testStores['shared-account-authorizations'].get('codes/target-code'));
+});
+
+test('revocation storage failure cannot report successful canonical cleanup', async () => {
+  const testStores = stores();
+  testStores['shared-account-authorizations'].setJSON = async () => {
+    throw new Error('fixture revocation storage unavailable');
+  };
+  await assert.rejects(deleteCanonicalAccountFootprint(account, {
+    stores: testStores, syncSpadesDeletion: async () => ({ ok: true }),
+  }), /revocation storage unavailable/);
+  assert.ok(await testStores['shared-account-authorizations'].get('codes/target-code'));
+});
 
 test(
   'canonical deletion synchronizes Spades before removing Hub identity',
