@@ -1,6 +1,6 @@
 import { GameAccountConnectScreen } from './SpadesAccountConnectScreen.jsx';
 import {
-  EUCHRE_ACCOUNT_DESTINATION,
+  resolveEuchreAccountDestination,
   EUCHRE_ACCOUNT_ENTRY_ROUTE,
   EUCHRE_SIGNED_OUT_ACCOUNT_ACTIONS,
   prepareEuchreAccountReturn,
@@ -11,17 +11,33 @@ export default function EuchreAccountConnectScreen({
   initialMode = 'signin',
   initialRecoveryToken = '',
 }) {
+  let requestedDestination = null;
+
+  try {
+    requestedDestination = new URLSearchParams(
+      globalThis.location?.search || '',
+    ).get('returnTo');
+  } catch {
+    requestedDestination = null;
+  }
+
+  const destination = resolveEuchreAccountDestination(
+    requestedDestination,
+  );
+
   return (
     <GameAccountConnectScreen
       accountActions={EUCHRE_SIGNED_OUT_ACCOUNT_ACTIONS}
       badgeLabel="1V1 EUCHRE"
-      destination={EUCHRE_ACCOUNT_DESTINATION}
+      destination={destination}
       gameName="Euchre"
       initialEmail={initialEmail}
       initialMode={initialMode}
       initialRecoveryToken={initialRecoveryToken}
       passwordRecoveryPath={EUCHRE_ACCOUNT_ENTRY_ROUTE}
-      prepareReturn={prepareEuchreAccountReturn}
+      prepareReturn={() =>
+        prepareEuchreAccountReturn(globalThis.fetch, destination)
+      }
       signedOutManageFallback
     />
   );

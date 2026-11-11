@@ -47,7 +47,7 @@ async function readJsonResponse(response) {
   }
 }
 
-export async function issueSharedAccountAuthorization({ audience: audienceValue, fetchImpl = globalThis.fetch }) {
+export async function issueSharedAccountAuthorization({ audience: audienceValue, fetchImpl = globalThis.fetch, environment = 'production' }) {
   const audience = normalizeAudience(audienceValue);
   if (!audience) {
     throw new SharedAccountLaunchError('Shared account launch supports only configured games.', {
@@ -70,6 +70,9 @@ export async function issueSharedAccountAuthorization({ audience: audienceValue,
     body: JSON.stringify({
       action: 'issue-game-authorization',
       audience,
+      ...(audience === 'euchre' && environment === 'staging'
+        ? { environment: 'staging' }
+        : {}),
     }),
   });
   const result = await readJsonResponse(response);
@@ -122,6 +125,7 @@ export async function prepareSharedAccountLaunch({
   destinationUrl,
   fetchImpl = globalThis.fetch,
   requireAccount = false,
+  environment = 'production',
 }) {
   const audience = normalizeAudience(audienceValue);
   const destination = parseLaunchUrl(destinationUrl);
@@ -133,7 +137,7 @@ export async function prepareSharedAccountLaunch({
 
   let authorization;
   try {
-    authorization = await issueSharedAccountAuthorization({ audience, fetchImpl });
+    authorization = await issueSharedAccountAuthorization({ audience, fetchImpl, environment });
   } catch (error) {
     if (error instanceof SharedAccountLaunchError && error.code === 'unauthenticated' && !requireAccount) {
       return {

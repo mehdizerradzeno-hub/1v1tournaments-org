@@ -16,6 +16,8 @@ import {
   EUCHRE_ACCOUNT_ENTRY_ROUTE,
   EUCHRE_SIGNED_OUT_ACCOUNT_ACTIONS,
   normalizeEuchreAccountMode,
+  resolveEuchreAccountDestination,
+  EUCHRE_ACCOUNT_STAGING_DESTINATION,
   prepareEuchreAccountReturn,
 } from '../src/lib/euchreAccountConnect.js';
 
@@ -160,4 +162,53 @@ test('Euchre reset route preserves fragment credentials and connector return con
   assert.match(genericScreenSource, /setAccount\(null\)/);
   assert.match(genericScreenSource, /account\.playerHandle/);
   assert.match(genericScreenSource, /shouldShowConnectedAccount\(account, mode\)/);
+});
+
+
+test('Euchre staging redirect accepts only its approved HTTPS origin', () => {
+  const staging = EUCHRE_ACCOUNT_STAGING_DESTINATION;
+
+  assert.equal(
+    resolveEuchreAccountDestination(staging + 'play?test=1'),
+    staging,
+  );
+
+  for (const untrusted of [
+    'https://evil.example/',
+    'javascript:alert(1)',
+    'http://onev1-euchre-organizer-staging.onrender.com/',
+    'https://onev1-euchre-organizer-staging.onrender.com.evil.example/',
+    'https://user:password@onev1-euchre-organizer-staging.onrender.com/',
+    'https://onev1-euchre-organizer-staging.onrender.com:444/',
+  ]) {
+    assert.equal(
+      resolveEuchreAccountDestination(untrusted),
+      EUCHRE_ACCOUNT_DESTINATION,
+    );
+  }
+
+  assert.equal(
+    resolveEuchreAccountDestination(null),
+    EUCHRE_ACCOUNT_DESTINATION,
+  );
+});
+
+test('Approved staging login receives the Euchre one-time code', async () => {
+  const launch = await prepareEuchreAccountReturn(
+    async () => new Response(JSON.stringify({
+      authorization: {
+        authorizationCode: 'fixture-staging-code',
+        audience: 'euchre',
+        protocolVersion: '2026-08-04',
+        expiresAt: '2026-11-11T15:00:00.000Z',
+      },
+    }), { status: 200 }),
+    EUCHRE_ACCOUNT_STAGING_DESTINATION,
+  );
+
+  const url = new URL(launch.url);
+
+  assert.equal(url.origin, new URL(EUCHRE_ACCOUNT_STAGING_DESTINATION).origin);
+  assert.equal(url.pathname, '/');
+  assert.equal(url.searchParams.get('sharedAccountCode'), 'fixture-staging-code');
 });

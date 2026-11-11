@@ -16,6 +16,10 @@ export const GAME_AUTHORIZATION_TTL_MS = 2 * 60 * 1000;
 
 const ALIAS_STORE_NAME = 'shared-account-aliases';
 const AUTHORIZATION_STORE_NAME = 'shared-account-authorizations';
+
+const EUCHRE_STAGING_ENROLLMENT_STORE_NAME =
+  'shared-account-euchre-staging-enrollments';
+
 const SUPPORTED_GAMES = new Set(['spades', 'euchre', 'gin']);
 const GAME_SECRET_ENVIRONMENT_KEYS = Object.freeze({
   spades: 'SHARED_ACCOUNT_SPADES_SECRET',
@@ -70,6 +74,92 @@ function authorizationKey(code) {
 
 function authorizationClaimKey(code) {
   return `claims/${hashKey(code)}.json`;
+}
+
+
+function euchreStagingEnrollmentKey(canonicalAccountId) {
+  return `accounts/${hashKey(canonicalAccountId)}.json`;
+}
+
+export async function enrollEuchreStagingAccount(identity, options = {}) {
+  const canonicalAccountId = cleanText(identity?.canonicalAccountId);
+
+  if (
+    !canonicalAccountId ||
+    canonicalAccountId.length > 128 ||
+    identity?.protocolVersion !== SHARED_IDENTITY_PROTOCOL_VERSION
+  ) {
+    throw new SharedAccountContractError(
+      'A verified canonical account is required.',
+      400,
+      'invalid_staging_enrollment',
+    );
+  }
+
+  const store = resolveStore(
+    options.store,
+    EUCHRE_STAGING_ENROLLMENT_STORE_NAME,
+  );
+
+  await store.setJSON(
+    euchreStagingEnrollmentKey(canonicalAccountId),
+    { canonicalAccountId },
+  );
+
+  return canonicalAccountId;
+}
+
+export async function approvedEuchreStagingIdentityKeys(
+  identityKeysValue,
+  options = {},
+) {
+  if (!Array.isArray(identityKeysValue)) {
+    throw new SharedAccountContractError(
+      'Identity keys must be an array.',
+      400,
+      'invalid_identity_lookup',
+    );
+  }
+
+  const keys = [...new Set(identityKeysValue.map((value) => {
+    const key = typeof value === 'string' ? value.trim() : '';
+
+    if (!key || key.length > 128) {
+      throw new SharedAccountContractError(
+        'Invalid identity key.',
+        400,
+        'invalid_identity_lookup',
+      );
+    }
+
+    return key;
+  }))];
+
+  if (keys.length > 100) {
+    throw new SharedAccountContractError(
+      'At most 100 identities can be resolved.',
+      400,
+      'identity_lookup_limit',
+    );
+  }
+
+  if (!keys.length) return [];
+
+  const store = resolveStore(
+    options.store,
+    EUCHRE_STAGING_ENROLLMENT_STORE_NAME,
+  );
+
+  const approved = await Promise.all(keys.map(async (key) => {
+    const record = await store.get(
+      euchreStagingEnrollmentKey(key),
+      { type: 'json' },
+    );
+
+    return record?.canonicalAccountId === key ? key : null;
+  }));
+
+  return approved.filter(Boolean);
 }
 
 export async function lookupCanonicalAccountByAlias(provider, legacyAccountId, options = {}) {
@@ -286,6 +376,11 @@ export async function createGameAuthorization(identity, audienceValue, options =
   const record = {
     protocolVersion: SHARED_IDENTITY_PROTOCOL_VERSION,
     audience,
+    ...(audience === 'euchre' ? {
+      environment: options.environment === 'staging'
+        ? 'staging'
+        : 'production',
+    } : {}),
     identity,
     issuedAt: new Date(now).toISOString(),
     expiresAt: new Date(now + ttlMs).toISOString(),
@@ -323,6 +418,23 @@ export async function exchangeGameAuthorization(authorizationCode, audienceValue
   if (record.audience !== audience) {
     throw new SharedAccountContractError('That account authorization belongs to a different game.', 403, 'wrong_audience');
   }
+  // Legacy Euchre codes without an environment are production-only.
+  // Reject mismatches before creating the one-time consumption record.
+  if (audience === 'euchre') {
+    const expectedEnvironment = options.environment === 'staging'
+      ? 'staging'
+      : 'production';
+    const actualEnvironment = record.environment ?? 'production';
+
+    if (actualEnvironment !== expectedEnvironment) {
+      throw new SharedAccountContractError(
+        'That authorization belongs to a different environment.',
+        403,
+        'wrong_environment',
+      );
+    }
+  }
+
   if (new Date(record.expiresAt).getTime() <= Number(options.now ?? Date.now())) {
     throw new SharedAccountContractError('That account authorization expired.', 401, 'authorization_expired');
   }
@@ -344,7 +456,7 @@ function configuredGameSecret(audience) {
   return String(process.env[variableName] || '').trim();
 }
 
-export function validateGameAuthorizationCaller(event, audienceValue) {
+export function validateGameAuthorizationCaller(event, audienceValue, options = {}) {
   const audience = normalizeGameAudience(audienceValue);
   const secret = audience ? configuredGameSecret(audience) : '';
   if (!audience) {
@@ -356,12 +468,34 @@ export function validateGameAuthorizationCaller(event, audienceValue) {
 
   const authorization = String(event.headers?.authorization || event.headers?.Authorization || '');
   const provided = authorization.startsWith('Bearer ') ? authorization.slice(7).trim() : '';
-  const expectedBuffer = Buffer.from(secret);
   const providedBuffer = Buffer.from(provided);
 
-  if (expectedBuffer.length !== providedBuffer.length || !timingSafeEqual(expectedBuffer, providedBuffer)) {
-    throw new SharedAccountContractError('Game authorization credentials were rejected.', 401, 'game_not_authorized');
+  const matchesSecret = (expected) => {
+    const expectedBuffer = Buffer.from(expected);
+    return expectedBuffer.length === providedBuffer.length
+      && timingSafeEqual(expectedBuffer, providedBuffer);
+  };
+
+  const productionAuthorized = matchesSecret(secret);
+
+  // Optional, independently revocable Euchre-only staging credential.
+  const stagingSecret = audience === 'euchre'
+    ? String(process.env.SHARED_ACCOUNT_EUCHRE_STAGING_SECRET || '').trim()
+    : '';
+
+  const stagingAuthorized = stagingSecret.length >= 32
+    && stagingSecret !== secret
+    && matchesSecret(stagingSecret);
+
+  if (!productionAuthorized && !stagingAuthorized) {
+    throw new SharedAccountContractError(
+      'Game authorization credentials were rejected.',
+      401,
+      'game_not_authorized',
+    );
   }
 
-  return audience;
+  return options.withEnvironment
+    ? { audience, environment: stagingAuthorized ? 'staging' : 'production' }
+    : audience;
 }
