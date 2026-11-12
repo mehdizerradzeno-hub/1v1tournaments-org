@@ -37,6 +37,9 @@ export async function syncSpadesAccountDeletion({
   canonicalAccountId,
   legacyV11AccountId = null,
 }, options = {}) {
+  if (process.env.SHARED_ACCOUNT_EUCHRE_STAGING_SECRET?.trim()) {
+    throw new Error('Production Spades deletion sync is disabled on staging.');
+  }
   if (typeof options.syncSpadesDeletion === 'function') {
     return options.syncSpadesDeletion({
       canonicalAccountId,

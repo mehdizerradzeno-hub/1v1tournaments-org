@@ -10,7 +10,10 @@ import { accountKey, cleanEmail, getStoreWithFallback } from './_account-utils.m
 
 const CODE_STORE = 'player-account-codes';
 const CODE_TTL_MS = 15 * 60 * 1000;
-const PASSWORD_RECOVERY_ORIGIN = 'https://1v1tournaments.org';
+const PASSWORD_RECOVERY_ORIGIN =
+  process.env.SHARED_ACCOUNT_EUCHRE_STAGING_SECRET?.trim()
+    ? 'https://1v1-hub-euchre-staging.netlify.app'
+    : 'https://1v1tournaments.org';
 const RESET_TOKEN_BYTES = 32;
 const MAX_CREDENTIAL_LENGTH = 512;
 const DEFAULT_PASSWORD_RECOVERY_PATH = '/account';
