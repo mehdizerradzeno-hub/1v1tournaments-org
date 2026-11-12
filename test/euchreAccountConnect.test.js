@@ -159,6 +159,8 @@ test('Euchre reset route preserves fragment credentials and connector return con
   const genericScreenSource = readFileSync(new URL('../src/screens/SpadesAccountConnectScreen.jsx', import.meta.url), 'utf8');
 
   assert.match(screenSource, /passwordRecoveryPath=\{EUCHRE_ACCOUNT_ENTRY_ROUTE\}/);
+  assert.match(screenSource, /requireAccountSelection/);
+  assert.match(screenSource, /switchAccountActionLabel="Use another account"/);
   assert.match(genericScreenSource, /setAccount\(null\)/);
   assert.match(genericScreenSource, /account\.playerHandle/);
   assert.match(genericScreenSource, /shouldShowConnectedAccount\(account, mode\)/);

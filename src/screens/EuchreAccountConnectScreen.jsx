@@ -38,7 +38,9 @@ export default function EuchreAccountConnectScreen({
       prepareReturn={() =>
         prepareEuchreAccountReturn(globalThis.fetch, destination)
       }
+      requireAccountSelection={true}
       signedOutManageFallback
+      switchAccountActionLabel="Use another account"
     />
   );
 }
