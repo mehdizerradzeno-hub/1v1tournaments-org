@@ -10,6 +10,7 @@ export default function EuchreAccountConnectScreen({
   initialEmail = '',
   initialMode = 'signin',
   initialRecoveryToken = '',
+  destination = EUCHRE_ACCOUNT_DESTINATION,
 }) {
   return (
     <GameAccountConnectScreen
@@ -21,7 +22,7 @@ export default function EuchreAccountConnectScreen({
       initialMode={initialMode}
       initialRecoveryToken={initialRecoveryToken}
       passwordRecoveryPath={EUCHRE_ACCOUNT_ENTRY_ROUTE}
-      prepareReturn={prepareEuchreAccountReturn}
+      prepareReturn={() => prepareEuchreAccountReturn(globalThis.fetch, destination)}
       signedOutManageFallback
     />
   );

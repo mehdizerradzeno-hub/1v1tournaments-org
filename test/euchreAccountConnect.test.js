@@ -14,8 +14,10 @@ import {
 import {
   EUCHRE_ACCOUNT_DESTINATION,
   EUCHRE_ACCOUNT_ENTRY_ROUTE,
+  EUCHRE_ACCOUNT_TRUSTED_ORIGINS,
   EUCHRE_SIGNED_OUT_ACCOUNT_ACTIONS,
   normalizeEuchreAccountMode,
+  normalizeEuchreAccountDestination,
   prepareEuchreAccountReturn,
 } from '../src/lib/euchreAccountConnect.js';
 
@@ -76,6 +78,36 @@ test('successful Euchre auth issues only the established one-time Euchre handoff
   assert.equal(launch.authorized, true);
   assert.equal(new URL(launch.url).origin, 'https://1v1euchre.com');
   assert.equal(new URL(launch.url).searchParams.get('sharedAccountCode'), 'opaque-one-time-euchre-code');
+});
+
+test('Euchre callback destinations accept only the canonical and new production origins', () => {
+  assert.deepEqual(EUCHRE_ACCOUNT_TRUSTED_ORIGINS, [
+    'https://1v1euchre.com',
+    'https://onev1-euchre-production-8p-20261120-prod.onrender.com',
+  ]);
+  assert.equal(normalizeEuchreAccountDestination(undefined), EUCHRE_ACCOUNT_DESTINATION);
+  assert.equal(
+    normalizeEuchreAccountDestination('https://onev1-euchre-production-8p-20261120-prod.onrender.com/'),
+    'https://onev1-euchre-production-8p-20261120-prod.onrender.com/',
+  );
+  assert.equal(normalizeEuchreAccountDestination('https://evil.example/'), EUCHRE_ACCOUNT_DESTINATION);
+  assert.equal(normalizeEuchreAccountDestination('http://1v1euchre.com/'), EUCHRE_ACCOUNT_DESTINATION);
+  assert.equal(normalizeEuchreAccountDestination('https://1v1euchre.com.evil.example/'), EUCHRE_ACCOUNT_DESTINATION);
+  assert.equal(normalizeEuchreAccountDestination('https://1v1euchre.com/play'), EUCHRE_ACCOUNT_DESTINATION);
+});
+
+test('Euchre auth handoff can issue a code for the explicitly trusted production origin', async () => {
+  const launch = await prepareEuchreAccountReturn(async () => new Response(JSON.stringify({
+    authorization: {
+      authorizationCode: 'opaque-production-euchre-code',
+      audience: 'euchre',
+      protocolVersion: '2026-08-04',
+      expiresAt: '2026-08-08T15:00:00.000Z',
+    },
+  }), { status: 200 }), 'https://onev1-euchre-production-8p-20261120-prod.onrender.com/');
+
+  assert.equal(new URL(launch.url).origin, 'https://onev1-euchre-production-8p-20261120-prod.onrender.com');
+  assert.equal(new URL(launch.url).searchParams.get('sharedAccountCode'), 'opaque-production-euchre-code');
 });
 
 test('Euchre return target is fixed and never falls back to Tournaments root or an arbitrary redirect', () => {
@@ -154,6 +186,7 @@ test('Euchre reset route preserves fragment credentials and connector return con
   assert.match(routeSource, /readPasswordRecoveryFragment/);
   assert.match(routeSource, /initialEmail=\{recovery\.email\}/);
   assert.match(routeSource, /initialRecoveryToken=\{recovery\.token\}/);
+  assert.match(routeSource, /normalizeEuchreAccountDestination/);
   const genericScreenSource = readFileSync(new URL('../src/screens/SpadesAccountConnectScreen.jsx', import.meta.url), 'utf8');
 
   assert.match(screenSource, /passwordRecoveryPath=\{EUCHRE_ACCOUNT_ENTRY_ROUTE\}/);
