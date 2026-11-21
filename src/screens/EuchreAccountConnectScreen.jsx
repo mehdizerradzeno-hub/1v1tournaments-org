@@ -23,7 +23,9 @@ export default function EuchreAccountConnectScreen({
       initialRecoveryToken={initialRecoveryToken}
       passwordRecoveryPath={EUCHRE_ACCOUNT_ENTRY_ROUTE}
       prepareReturn={() => prepareEuchreAccountReturn(globalThis.fetch, destination)}
+      requireAccountSelection={true}
       signedOutManageFallback
+      switchAccountActionLabel="Use another account"
     />
   );
 }

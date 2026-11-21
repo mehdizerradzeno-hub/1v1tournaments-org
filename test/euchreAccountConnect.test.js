@@ -190,7 +190,22 @@ test('Euchre reset route preserves fragment credentials and connector return con
   const genericScreenSource = readFileSync(new URL('../src/screens/SpadesAccountConnectScreen.jsx', import.meta.url), 'utf8');
 
   assert.match(screenSource, /passwordRecoveryPath=\{EUCHRE_ACCOUNT_ENTRY_ROUTE\}/);
+  assert.match(screenSource, /requireAccountSelection=\{true\}/);
+  assert.match(screenSource, /switchAccountActionLabel="Use another account"/);
   assert.match(genericScreenSource, /setAccount\(null\)/);
   assert.match(genericScreenSource, /account\.playerHandle/);
   assert.match(genericScreenSource, /shouldShowConnectedAccount\(account, mode\)/);
+});
+
+test('Euchre account switching logs out the shared account before the next sign-in', async () => {
+  const screenSource = readFileSync(new URL('../src/screens/EuchreAccountConnectScreen.jsx', import.meta.url), 'utf8');
+  const genericScreenSource = readFileSync(new URL('../src/screens/SpadesAccountConnectScreen.jsx', import.meta.url), 'utf8');
+
+  assert.match(screenSource, /requireAccountSelection=\{true\}/);
+  assert.match(screenSource, /switchAccountActionLabel="Use another account"/);
+  assert.match(genericScreenSource, /signOutAccountConnectSession\(logoutPlayerAccount\)/);
+  assert.match(genericScreenSource, /setAccount\(nextState\.account\)/);
+  assert.match(genericScreenSource, /setMode\(nextState\.mode\)/);
+  assert.match(genericScreenSource, /setPlayerHandle\(''\)/);
+  assert.match(genericScreenSource, /setContactEmail\(''\)/);
 });
