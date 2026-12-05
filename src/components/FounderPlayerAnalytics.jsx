@@ -1,0 +1,360 @@
+
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+
+import {
+  ActionButton,
+  Section,
+  StatPill,
+  Surface,
+} from './hub-ui.jsx';
+
+import { theme } from '../lib/theme.js';
+
+function count(value) {
+  return Number.isSafeInteger(value) && value >= 0
+    ? value.toLocaleString('en-US')
+    : '—';
+}
+
+function ActivityRow({ label, metrics }) {
+  return (
+    <View style={styles.row}>
+      <Text style={styles.game}>{label}</Text>
+      <Text style={styles.value}>{count(metrics?.dau)}</Text>
+      <Text style={styles.value}>{count(metrics?.wau)}</Text>
+      <Text style={styles.value}>{count(metrics?.mau)}</Text>
+    </View>
+  );
+}
+
+export default function FounderPlayerAnalytics() {
+  const [revision, setRevision] = useState(0);
+
+  const [state, setState] = useState({
+    status: 'loading',
+    report: null,
+  });
+
+  useEffect(() => {
+    const controller = new AbortController();
+
+    setState({
+      status: 'loading',
+      report: null,
+    });
+
+    async function load() {
+      try {
+        const response = await fetch(
+          '/.netlify/functions/founder-player-analytics',
+          {
+            method: 'GET',
+            credentials: 'include',
+            cache: 'no-store',
+            signal: controller.signal,
+          },
+        );
+
+        if ([401, 403, 404].includes(response.status)) {
+          if (!controller.signal.aborted) {
+            setState({
+              status: 'hidden',
+              report: null,
+            });
+          }
+          return;
+        }
+
+        if (!response.ok) {
+          throw new Error('Report unavailable');
+        }
+
+        const report = await response.json();
+
+        if (
+          report?.ok !== true ||
+          !report.registration ||
+          !report.playerActivity
+        ) {
+          throw new Error('Invalid report');
+        }
+
+        if (!controller.signal.aborted) {
+          setState({
+            status: 'ready',
+            report,
+          });
+        }
+
+      } catch {
+        if (!controller.signal.aborted) {
+          setState({
+            status: 'unavailable',
+            report: null,
+          });
+        }
+      }
+    }
+
+    void load();
+
+    return () => controller.abort();
+
+  }, [revision]);
+
+  const refresh = () => setRevision(value => value + 1);
+
+  // Authorization is determined by the server.
+  // Ordinary tournament hosts receive no founder data.
+  if (
+    state.status === 'hidden' ||
+    state.status === 'loading'
+  ) {
+    return null;
+  }
+
+  if (state.status === 'unavailable') {
+    return (
+      <Section title="Private player analytics">
+        <Surface>
+          <Text style={styles.note}>
+            Player reporting is temporarily unavailable.
+          </Text>
+          <ActionButton onPress={refresh}>
+            Retry report
+          </ActionButton>
+        </Surface>
+      </Section>
+    );
+  }
+
+  const { registration, playerActivity } = state.report;
+
+  const connected =
+    playerActivity.status === 'recorded_activity';
+
+  const combined = connected
+    ? playerActivity.combined
+    : null;
+
+  const history = Array.isArray(
+    registration.dailyRegistrations
+  )
+    ? registration.dailyRegistrations
+    : [];
+
+  return (
+    <Section
+      title="Founder player analytics"
+      description="Private business reporting across 1V1 Spades and 1V1 Euchre."
+    >
+      <Surface style={styles.panel}>
+        <View style={styles.heading}>
+          <Text style={styles.title}>
+            Platform overview
+          </Text>
+          <ActionButton onPress={refresh}>
+            Refresh player report
+          </ActionButton>
+        </View>
+
+        <View style={styles.statGrid}>
+          <StatPill
+            label="DAU"
+            value={count(combined?.dau)}
+            tone="accent"
+          />
+          <StatPill
+            label="WAU"
+            value={count(combined?.wau)}
+            tone="blue"
+          />
+          <StatPill
+            label="MAU"
+            value={count(combined?.mau)}
+            tone="green"
+          />
+          <StatPill
+            label="Registered accounts"
+            value={count(
+              registration.currentRegisteredAccounts
+            )}
+            tone="neutral"
+          />
+          <StatPill
+            label="Organic accounts"
+            value={count(
+              registration.currentOrganicAccounts
+            )}
+            tone="blue"
+          />
+          <StatPill
+            label="New registrations today"
+            value={count(
+              registration.organicRegistrationsToday
+            )}
+            tone="green"
+          />
+        </View>
+
+        <Text style={styles.note}>
+          DAU: today. WAU: today and the prior six days.
+          MAU: today and the prior 29 days.
+          All windows use America/New_York.
+        </Text>
+
+        {!connected ? (
+          <Text style={styles.note}>
+            Game activity sources are not connected or
+            temporarily unavailable. Missing data is not zero.
+          </Text>
+        ) : (
+          <Text style={styles.note}>
+            Counts represent recorded authenticated activity.
+            Today's window is incomplete. Historical collection
+            coverage is not yet verified.
+          </Text>
+        )}
+      </Surface>
+
+      <Surface style={styles.panel}>
+        <Text style={styles.title}>
+          Activity by game
+        </Text>
+
+        <View style={styles.row}>
+          <Text style={styles.game}>Game</Text>
+          <Text style={styles.value}>DAU</Text>
+          <Text style={styles.value}>WAU</Text>
+          <Text style={styles.value}>MAU</Text>
+        </View>
+
+        <ActivityRow
+          label="Spades"
+          metrics={connected ? playerActivity.spades : null}
+        />
+
+        <ActivityRow
+          label="Euchre"
+          metrics={connected ? playerActivity.euchre : null}
+        />
+
+        <ActivityRow
+          label="Combined unique"
+          metrics={combined}
+        />
+
+        <ActivityRow
+          label="Both games"
+          metrics={connected ? playerActivity.overlap : null}
+        />
+
+        <Text style={styles.note}>
+          Combined totals deduplicate shared canonical
+          accounts. Anonymous visitors, bots and classified
+          developer and QA accounts are excluded.
+        </Text>
+      </Surface>
+
+      <Surface style={styles.panel}>
+        <Text style={styles.title}>
+          Registration history
+        </Text>
+
+        <View style={styles.statGrid}>
+          <StatPill
+            label="Organic registrations · 30 days"
+            value={count(
+              registration.organicRegistrations30d
+            )}
+            tone="accent"
+          />
+
+          <StatPill
+            label="Verified organic accounts"
+            value={count(
+              registration.verifiedOrganicAccounts
+            )}
+            tone="green"
+          />
+        </View>
+
+        {history.slice(-30).reverse().map(day => (
+          <View key={day.date} style={styles.row}>
+            <Text style={styles.game}>{day.date}</Text>
+            <Text style={styles.value}>
+              {count(day.registrations)}
+            </Text>
+          </View>
+        ))}
+
+        <Text style={styles.note}>
+          Registration history reflects surviving Hub accounts.
+          Previously deleted accounts are not included.
+          Unknown registration dates: {
+            count(
+              registration.unknownOrganicRegistrationDates
+            )
+          }.
+        </Text>
+      </Surface>
+
+      <Text style={styles.note}>
+        Account-based player reporting is separate from
+        anonymous website traffic analytics.
+        Only aggregate business metrics are returned to
+        this dashboard.
+      </Text>
+    </Section>
+  );
+}
+
+const styles = StyleSheet.create({
+  panel: {
+    gap: 12,
+  },
+  heading: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  title: {
+    color: theme.colors.text,
+    fontSize: 18,
+    fontWeight: '900',
+  },
+  statGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.line,
+    paddingVertical: 12,
+    gap: 4,
+  },
+  game: {
+    flex: 2,
+    color: theme.colors.text,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  value: {
+    flex: 1,
+    color: theme.colors.accent,
+    textAlign: 'right',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  note: {
+    color: theme.colors.muted,
+    fontSize: 13,
+    lineHeight: 20,
+  },
+});

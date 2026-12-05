@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+
+import FounderPlayerAnalytics from '../components/FounderPlayerAnalytics.jsx';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -152,6 +154,12 @@ export default function AnalyticsAdminScreen() {
       stickyActions={false}
       subtitle={`Rolling ${REPORT_DAYS}-day operational view`}
       title="Site performance analytics">
+      {!accountState.loading && account ? (
+        <FounderPlayerAnalytics
+          key={account.canonicalAccountId || account.id}
+        />
+      ) : null}
+
       {accountState.loading ? (
         <EmptyState body="Checking your host-approved account." title="Loading analytics access" />
       ) : !canReview ? (
