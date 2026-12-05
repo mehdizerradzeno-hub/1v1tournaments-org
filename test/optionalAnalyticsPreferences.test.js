@@ -5,6 +5,7 @@ import {
   defaultOptionalAnalyticsPreference,
   getOptionalAnalyticsPreference,
   setOptionalAnalyticsPreference,
+  syncOptionalAnalyticsConsent,
   syncOptionalAnalyticsWithdrawal,
 } from '../netlify/functions/_optional-analytics-preferences.mjs';
 
@@ -55,4 +56,38 @@ test('withdrawal sync remains fail-closed without hosted tokens', async () => {
     { game: 'spades', status: 'not_configured' },
     { game: 'euchre', status: 'not_configured' },
   ]);
+});
+
+test('cross-game preference sync reports delayed failure without opening collection', async () => {
+  const calls = [];
+  const result = await syncOptionalAnalyticsConsent('acct_privacy_001', 'denied', {
+    environment: {
+      ACCOUNT_ANALYTICS_SYNC_TOKEN: 'x'.repeat(32),
+      SPADES_ANALYTICS_OPT_OUT_SYNC_URL: 'https://spades.invalid/analytics-opt-out',
+      EUCHRE_ANALYTICS_OPT_OUT_SYNC_URL: 'https://euchre.invalid/analytics-opt-out',
+    },
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      if (url.startsWith('https://euchre.invalid/')) {
+        return {
+          ok: false,
+          status: 503,
+          async json() { return { ok: false }; },
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        async json() { return { ok: true }; },
+      };
+    },
+  });
+
+  assert.deepEqual(result, [
+    { game: 'spades', status: 'confirmed' },
+    { game: 'euchre', status: 'pending', error: 'euchre optional analytics preference was not confirmed.' },
+  ]);
+  assert.equal(calls.length, 2);
+  assert.equal(JSON.parse(calls[0].options.body).consent, 'denied');
+  assert.equal(JSON.parse(calls[1].options.body).consent, 'denied');
 });

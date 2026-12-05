@@ -170,6 +170,7 @@ test('coverage is explicit and mature only after the 30-day boundary', async () 
       ...environment,
       FIRST_PARTY_ANALYTICS_SPADES_COVERAGE_START_AT: '2026-11-01T00:00:00Z',
       FIRST_PARTY_ANALYTICS_EUCHRE_COVERAGE_START_AT: '2026-11-01T00:00:00Z',
+      FIRST_PARTY_ANALYTICS_COVERAGE_HEALTH_CONFIRMED: '1',
     },
     now,
     createClient: db.createClient,
@@ -177,6 +178,24 @@ test('coverage is explicit and mature only after the 30-day boundary', async () 
 
   assert.equal(result.coverage.status, 'recorded_activity_mature');
   assert.deepEqual(result.coverage.matureWindows, ['d1', 'd7', 'd30']);
+});
+
+test('an old activation timestamp alone never produces mature coverage', async () => {
+  const db = fixture();
+  const result = await readConfiguredPlayerActivity({
+    environment: {
+      ...environment,
+      FIRST_PARTY_ANALYTICS_SPADES_COVERAGE_START_AT: '2026-11-01T00:00:00Z',
+      FIRST_PARTY_ANALYTICS_EUCHRE_COVERAGE_START_AT: '2026-11-01T00:00:00Z',
+    },
+    now,
+    createClient: db.createClient,
+  });
+
+  assert.equal(result.coverage.status, 'partial_coverage');
+  assert.equal(result.coverage.collectionHealth, 'unconfirmed');
+  assert.equal(result.coverage.maturityReason, 'collection_health_confirmation_required');
+  assert.deepEqual(result.coverage.matureWindows, []);
 });
 
 test('one failed connection never produces partial totals', async () => {

@@ -82,11 +82,16 @@ function coverageBoundary(environment, game) {
 }
 
 function coverageFor(environment, now, status, gameStarts = []) {
+  const healthConfirmed = String(
+    environment.FIRST_PARTY_ANALYTICS_COVERAGE_HEALTH_CONFIRMED || ''
+  ).trim() === '1';
+
   if (status === 'not_connected') {
     return {
       status: 'not_collected',
       label: 'Not collected',
       historicalCoverageVerified: false,
+      collectionHealth: 'not_connected',
       matureWindows: [],
     };
   }
@@ -95,6 +100,7 @@ function coverageFor(environment, now, status, gameStarts = []) {
       status: 'unavailable',
       label: 'Unavailable',
       historicalCoverageVerified: false,
+      collectionHealth: 'unavailable',
       matureWindows: [],
     };
   }
@@ -103,12 +109,19 @@ function coverageFor(environment, now, status, gameStarts = []) {
   const ageDays = earliest ? Math.max(0, (now.getTime() - earliest.getTime()) / 86400000) : 0;
   const matureWindows = ['d1', 'd7', 'd30'].filter((window) => {
     const required = window === 'd1' ? 1 : window === 'd7' ? 7 : 30;
-    return Boolean(earliest && ageDays >= required);
+    return Boolean(earliest && healthConfirmed && ageDays >= required);
   });
+  const mature = Boolean(earliest && healthConfirmed && ageDays >= 30);
   return {
-    status: earliest && ageDays >= 30 ? 'recorded_activity_mature' : 'partial_coverage',
-    label: earliest && ageDays >= 30 ? 'Recorded activity with mature coverage' : 'Partial coverage',
+    status: mature ? 'recorded_activity_mature' : 'partial_coverage',
+    label: mature ? 'Recorded activity with mature coverage' : 'Partial coverage',
     historicalCoverageVerified: false,
+    collectionHealth: healthConfirmed ? 'operator_confirmed' : 'unconfirmed',
+    maturityReason: mature
+      ? 'coverage_age_and_health_confirmed'
+      : healthConfirmed
+        ? 'coverage_window_not_mature'
+        : 'collection_health_confirmation_required',
     coverageStartAt: earliest?.toISOString() || null,
     matureWindows,
   };
