@@ -395,7 +395,9 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
       identity,
       options,
     ),
-    deleteOptionalAnalyticsPreference(canonical, options),
+    deleteOptionalAnalyticsPreference(canonical, {
+      store: resolveStore(options, 'player-account-optional-analytics'),
+    }),
   ]);
 
   return {

@@ -96,10 +96,10 @@ export async function readGameActivitySubjects(
   `, [
     game,
     earliest,
+    now.toISOString(),
     coverageStartAt && Number.isFinite(coverageStartAt.getTime())
       ? coverageStartAt.toISOString()
       : null,
-    now.toISOString(),
     MAX_SUBJECTS + 1,
   ]);
 

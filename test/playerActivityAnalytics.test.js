@@ -149,6 +149,7 @@ test('queries use protected views and organic identity filters', async () => {
           game,
           '2026-11-05',
           now.toISOString(),
+          null,
           50001,
         ]);
 

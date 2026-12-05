@@ -58,6 +58,12 @@ async function confirmEuchreDeletion({ canonicalAccountId }) {
 
 function stores() {
   return {
+    'player-account-optional-analytics': new MemoryStore({
+      'by-account/optional-analytics-target.json': {
+        consent: 'granted',
+      },
+    }),
+
     'shared-account-aliases': new MemoryStore({
       'by-alias/spades/target.json': {
         provider: 'spades',
@@ -237,6 +243,7 @@ test(
       bracketsAnonymized: 1,
       leaguesAnonymized: 1,
       matchTicketsDeleted: 1,
+      optionalAnalyticsPreferenceDeleted: true,
       signupsAnonymized: 1,
       tombstoneId: 'deleted_test_player',
       spadesCleanup: {
