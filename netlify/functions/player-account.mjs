@@ -37,6 +37,12 @@ import {
 } from './_player-email.mjs';
 import { emailVerificationEvidenceForAccount } from './_email-verification.mjs';
 import { enforceRateLimit } from './_rate-limit.mjs';
+import {
+  getOptionalAnalyticsPreference,
+  publicOptionalAnalyticsPreference,
+  setOptionalAnalyticsPreference,
+  syncOptionalAnalyticsConsent,
+} from './_optional-analytics-preferences.mjs';
 
 const headers = {
   'Access-Control-Allow-Headers': 'Content-Type',
@@ -349,6 +355,35 @@ export async function deleteAccount(event, payload, options = {}) {
   );
 }
 
+export async function setOptionalAnalyticsConsent(event, payload, options = {}) {
+  const resolveAccount = options.getAccountFromEvent || getAccountFromEvent;
+  const account = await resolveAccount(event);
+  if (!account) return json(401, { error: 'Sign in before changing analytics preferences.' });
+
+  const consent = String(payload.consent || '').trim().toLowerCase();
+  if (consent !== 'granted' && consent !== 'denied') {
+    return json(400, { error: 'Choose whether optional analytics is allowed.' });
+  }
+
+  const preference = await (options.setOptionalAnalyticsPreference || setOptionalAnalyticsPreference)(
+    account,
+    consent,
+    options,
+  );
+  const synchronization = await (options.syncOptionalAnalyticsConsent || syncOptionalAnalyticsConsent)(
+      account.canonicalAccountId || account.id,
+      consent,
+      options,
+    );
+
+  return json(200, {
+    ok: true,
+    account: publicPlayerAccount(account),
+    optionalAnalytics: publicOptionalAnalyticsPreference(preference),
+    synchronization,
+  });
+}
+
 export async function requestEmailCode(payload, purpose, options = {}) {
   const email = cleanEmail(payload.contactEmail || payload.email);
   const resolveAccount = options.getAccountByEmail || getAccountByEmail;
@@ -481,6 +516,13 @@ export async function handler(event) {
     return json(200, {
       ok: true,
       account: publicPlayerAccount(account),
+      optionalAnalytics: account
+        ? await getOptionalAnalyticsPreference(account).then(publicOptionalAnalyticsPreference).catch(() => ({
+          policyVersion: '2026-12-04',
+          consent: 'undecided',
+          updatedAt: null,
+        }))
+        : null,
       capabilities: {
         emailRecovery: emailProviderConfigured(),
       },
@@ -510,6 +552,7 @@ export async function handler(event) {
       'verify-email': { limit: 8, windowMs: 60 * 60 * 1000 },
       'claim-username': { limit: 20, windowMs: 60 * 60 * 1000 },
       'change-username': { limit: 20, windowMs: 60 * 60 * 1000 },
+      'set-optional-analytics': { limit: 20, windowMs: 60 * 60 * 1000 },
     };
     const rateLimit = limits[payload.action];
 
@@ -543,6 +586,10 @@ export async function handler(event) {
 
     if (payload.action === 'delete-account') {
       return deleteAccount(event, payload);
+    }
+
+    if (payload.action === 'set-optional-analytics') {
+      return setOptionalAnalyticsConsent(event, payload);
     }
 
     if (payload.action === 'request-password-reset') {

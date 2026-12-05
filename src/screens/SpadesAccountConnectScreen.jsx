@@ -21,6 +21,7 @@ import {
   requestPlayerEmailVerification,
   resetPlayerPassword,
   verifyPlayerEmail,
+  setOptionalAnalyticsConsent,
 } from '../lib/tournamentHostingClient.js';
 import {
   prepareSpadesAccountReturn,
@@ -116,6 +117,8 @@ export function GameAccountConnectScreen({
   const [deleteConfirmation, setDeleteConfirmation] = useState('');
   const [deleteExpanded, setDeleteExpanded] = useState(false);
   const [verificationCode, setVerificationCode] = useState('');
+  const [optionalAnalytics, setOptionalAnalytics] = useState(null);
+  const [analyticsPreferenceSaving, setAnalyticsPreferenceSaving] = useState(false);
   const handoffStartedRef = useRef(false);
   const accountSubmissionRef = useRef(false);
   const usernameSubmissionRef = useRef(false);
@@ -143,6 +146,7 @@ export function GameAccountConnectScreen({
         if (!active) return;
         setAccount(result.account || null);
         setUsernameDraft(result.account?.playerHandle || '');
+        setOptionalAnalytics(result.optionalAnalytics || null);
         if (
           result.account
           || initialRecoveryToken
@@ -346,6 +350,7 @@ export function GameAccountConnectScreen({
       });
       handoffStartedRef.current = false;
       setAccount(null);
+      setOptionalAnalytics(null);
       setPassword('');
       setRecoveryToken('');
       setRecoveryPassword('');
@@ -380,6 +385,7 @@ export function GameAccountConnectScreen({
 
       handoffStartedRef.current = false;
       setAccount(null);
+      setOptionalAnalytics(null);
       setMode('signin');
       setPlayerHandle('');
       setUsernameDraft('');
@@ -431,6 +437,26 @@ export function GameAccountConnectScreen({
     } finally {
       usernameSubmissionRef.current = false;
       setSubmitting(false);
+    }
+  };
+
+  const updateOptionalAnalytics = async (consent) => {
+    if (analyticsPreferenceSaving || submitting) return;
+    setAnalyticsPreferenceSaving(true);
+    setError('');
+    setMessage('');
+    try {
+      const result = await setOptionalAnalyticsConsent(consent);
+      setOptionalAnalytics(result.optionalAnalytics || null);
+      setMessage(consent === 'granted'
+        ? 'Optional first-party analytics is enabled for this account.'
+        : 'Optional first-party analytics is disabled. Previously collected optional analytics is scheduled for deletion or anonymization across both games.');
+    } catch (preferenceError) {
+      setError(preferenceError instanceof Error
+        ? preferenceError.message
+        : 'Analytics preference could not be saved.');
+    } finally {
+      setAnalyticsPreferenceSaving(false);
     }
   };
 
@@ -569,6 +595,24 @@ export function GameAccountConnectScreen({
             <ActionButton disabled={submitting} onPress={signOut} style={styles.formAction} variant="secondary">
               {submitting ? 'Signing out...' : switchAccountActionLabel}
             </ActionButton>
+
+            <View style={styles.preferenceSection}>
+              <Text accessibilityRole="header" aria-level={3} style={styles.deleteTitle}>Optional first-party analytics</Text>
+              <Text style={styles.muted}>
+                This is optional business analytics for aggregate product reporting. It does not use GA4 or external tracking. Gameplay, authentication, rankings, tournaments, leagues, competitive records, and security are unaffected.
+              </Text>
+              <Text style={styles.hint}>
+                Current status: {optionalAnalytics?.consent === 'granted' ? 'enabled' : optionalAnalytics?.consent === 'denied' ? 'disabled' : 'not decided'}.
+              </Text>
+              <View style={styles.actionRow}>
+                <ActionButton disabled={submitting || analyticsPreferenceSaving || optionalAnalytics?.consent === 'granted'} onPress={() => updateOptionalAnalytics('granted')} style={styles.formAction} variant="secondary">
+                  Allow Optional Analytics
+                </ActionButton>
+                <ActionButton disabled={submitting || analyticsPreferenceSaving || optionalAnalytics?.consent === 'denied'} onPress={() => updateOptionalAnalytics('denied')} style={styles.formAction} variant="ghost">
+                  Disable and Remove Optional Data
+                </ActionButton>
+              </View>
+            </View>
 
             <View style={styles.deleteSection}>
               <Text accessibilityRole="header" aria-level={3} style={styles.deleteTitle}>Delete account</Text>
@@ -888,6 +932,13 @@ const styles = StyleSheet.create({
     paddingTop: 24,
     borderTopWidth: 1,
     borderTopColor: theme.colors.rose,
+    gap: 12,
+  },
+  preferenceSection: {
+    marginTop: 8,
+    paddingTop: 22,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.line,
     gap: 12,
   },
   deleteTitle: {

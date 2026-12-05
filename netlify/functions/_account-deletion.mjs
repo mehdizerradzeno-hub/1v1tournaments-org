@@ -15,6 +15,7 @@ import {
   deleteAccountAliases,
   listAccountAliases,
 } from './_shared-account-utils.mjs';
+import { deleteOptionalAnalyticsPreference } from './_optional-analytics-preferences.mjs';
 
 const DELETED_PLAYER_NAME = 'Deleted Player';
 
@@ -382,6 +383,7 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
     bracketsAnonymized,
     leaguesAnonymized,
     matchTicketsDeleted,
+    optionalAnalyticsPreferenceDeleted,
   ] = await Promise.all([
     deleteAccountAliases(canonical, { store: aliasStore }),
     revokeSharedAuthorizations(identity, options),
@@ -393,6 +395,7 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
       identity,
       options,
     ),
+    deleteOptionalAnalyticsPreference(canonical, options),
   ]);
 
   return {
@@ -401,6 +404,7 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
     bracketsAnonymized,
     leaguesAnonymized,
     matchTicketsDeleted,
+    optionalAnalyticsPreferenceDeleted,
     signupsAnonymized,
     tombstoneId,
     spadesCleanup,

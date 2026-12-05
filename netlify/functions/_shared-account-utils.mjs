@@ -10,6 +10,7 @@ import {
   listAccountsByCanonicalIds,
   playerUsernameForAccount,
 } from './_account-utils.mjs';
+import { getOptionalAnalyticsPreference } from './_optional-analytics-preferences.mjs';
 
 export const SHARED_IDENTITY_PROTOCOL_VERSION = '2026-08-04';
 export const GAME_AUTHORIZATION_TTL_MS = 2 * 60 * 1000;
@@ -181,6 +182,17 @@ export async function sharedIdentityForAccount(account, options = {}) {
     );
   }
 
+  let optionalAnalyticsConsent = 'undecided';
+  try {
+    optionalAnalyticsConsent = (await getOptionalAnalyticsPreference(account, {
+      store: options.analyticsPreferenceStore,
+    })).consent;
+  } catch {
+    // Optional analytics is fail-closed. Identity authorization and gameplay
+    // must remain available when the preference store is temporarily down.
+    optionalAnalyticsConsent = 'undecided';
+  }
+
   return {
     protocolVersion: SHARED_IDENTITY_PROTOCOL_VERSION,
     canonicalAccountId,
@@ -191,6 +203,7 @@ export async function sharedIdentityForAccount(account, options = {}) {
     handle,
     emailVerified: account.emailVerified !== false,
     emailVerification: emailVerificationForAccount(account),
+    optionalAnalyticsConsent,
     aliases: await listAccountAliases(canonicalAccountId, options),
   };
 }

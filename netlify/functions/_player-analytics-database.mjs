@@ -51,6 +51,7 @@ async function readSource({
   config,
   game,
   now,
+  coverageStartAt,
   createClient,
 }) {
   const client = createClient(config);
@@ -61,7 +62,7 @@ async function readSource({
     await client.query('BEGIN READ ONLY');
 
     const rows = await readGameActivitySubjects(
-      client, game, now
+      client, game, now, coverageStartAt
     );
 
     await client.query('COMMIT');
@@ -73,12 +74,53 @@ async function readSource({
   }
 }
 
-function unavailable(status) {
+function coverageBoundary(environment, game) {
+  const raw = String(environment[`FIRST_PARTY_ANALYTICS_${game.toUpperCase()}_COVERAGE_START_AT`] || '').trim();
+  if (!raw) return null;
+  const timestamp = Date.parse(raw);
+  return Number.isFinite(timestamp) ? new Date(timestamp) : null;
+}
+
+function coverageFor(environment, now, status, gameStarts = []) {
+  if (status === 'not_connected') {
+    return {
+      status: 'not_collected',
+      label: 'Not collected',
+      historicalCoverageVerified: false,
+      matureWindows: [],
+    };
+  }
+  if (status === 'unavailable') {
+    return {
+      status: 'unavailable',
+      label: 'Unavailable',
+      historicalCoverageVerified: false,
+      matureWindows: [],
+    };
+  }
+  const starts = gameStarts.filter(Boolean);
+  const earliest = starts.length ? new Date(Math.min(...starts.map((value) => value.getTime()))) : null;
+  const ageDays = earliest ? Math.max(0, (now.getTime() - earliest.getTime()) / 86400000) : 0;
+  const matureWindows = ['d1', 'd7', 'd30'].filter((window) => {
+    const required = window === 'd1' ? 1 : window === 'd7' ? 7 : 30;
+    return Boolean(earliest && ageDays >= required);
+  });
+  return {
+    status: earliest && ageDays >= 30 ? 'recorded_activity_mature' : 'partial_coverage',
+    label: earliest && ageDays >= 30 ? 'Recorded activity with mature coverage' : 'Partial coverage',
+    historicalCoverageVerified: false,
+    coverageStartAt: earliest?.toISOString() || null,
+    matureWindows,
+  };
+}
+
+function unavailable(status, coverage = coverageFor(process.env, new Date(), status)) {
   return {
     status,
     spades: null,
     euchre: null,
     combined: null,
+    coverage,
   };
 }
 
@@ -91,7 +133,7 @@ export async function readConfiguredPlayerActivity({
     environment.FIRST_PARTY_ANALYTICS_GAME_REPORTING_ENABLED
       !== '1'
   ) {
-    return unavailable('not_connected');
+    return unavailable('not_connected', coverageFor(environment, now, 'not_connected'));
   }
 
   try {
@@ -108,6 +150,7 @@ export async function readConfiguredPlayerActivity({
         config: spadesConfig,
         game: 'spades',
         now,
+        coverageStartAt: coverageBoundary(environment, 'spades'),
         createClient,
       }),
 
@@ -115,12 +158,13 @@ export async function readConfiguredPlayerActivity({
         config: euchreConfig,
         game: 'euchre',
         now,
+        coverageStartAt: coverageBoundary(environment, 'euchre'),
         createClient,
       }),
     ]);
 
     if (results.some(result => result.status !== 'fulfilled')) {
-      return unavailable('unavailable');
+      return unavailable('unavailable', coverageFor(environment, now, 'unavailable'));
     }
 
     const report = summarizePlayerActivity({
@@ -132,9 +176,13 @@ export async function readConfiguredPlayerActivity({
     return {
       status: 'recorded_activity',
       ...report,
+      coverage: coverageFor(environment, now, 'recorded_activity', [
+        coverageBoundary(environment, 'spades'),
+        coverageBoundary(environment, 'euchre'),
+      ]),
     };
 
   } catch {
-    return unavailable('unavailable');
+    return unavailable('unavailable', coverageFor(environment, now, 'unavailable'));
   }
 }

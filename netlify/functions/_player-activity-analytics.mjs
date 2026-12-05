@@ -49,7 +49,8 @@ function validDate(value) {
 export async function readGameActivitySubjects(
   database,
   game,
-  now = new Date()
+  now = new Date(),
+  coverageStartAt = null,
 ) {
   if (!Object.hasOwn(GAME_VIEWS, game)) {
     throw new Error('Unsupported analytics game');
@@ -73,8 +74,9 @@ export async function readGameActivitySubjects(
     WHERE game = $1
       AND identity_class = 'authenticated_human'
       AND canonical_account_id = subject_key
-      AND occurred_at >= (
-        $2::date::timestamp AT TIME ZONE 'America/New_York'
+      AND occurred_at >= GREATEST(
+        ($2::date::timestamp AT TIME ZONE 'America/New_York'),
+        COALESCE($4::timestamptz, '-infinity'::timestamptz)
       )
       AND occurred_at <= $3::timestamptz
       AND event_type IN (
@@ -90,10 +92,13 @@ export async function readGameActivitySubjects(
       )
     GROUP BY subject_key
     ORDER BY subject_key
-    LIMIT $4
+    LIMIT $5
   `, [
     game,
     earliest,
+    coverageStartAt && Number.isFinite(coverageStartAt.getTime())
+      ? coverageStartAt.toISOString()
+      : null,
     now.toISOString(),
     MAX_SUBJECTS + 1,
   ]);

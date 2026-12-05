@@ -163,6 +163,22 @@ test('both reports run inside read-only transactions', async () => {
   }
 });
 
+test('coverage is explicit and mature only after the 30-day boundary', async () => {
+  const db = fixture();
+  const result = await readConfiguredPlayerActivity({
+    environment: {
+      ...environment,
+      FIRST_PARTY_ANALYTICS_SPADES_COVERAGE_START_AT: '2026-11-01T00:00:00Z',
+      FIRST_PARTY_ANALYTICS_EUCHRE_COVERAGE_START_AT: '2026-11-01T00:00:00Z',
+    },
+    now,
+    createClient: db.createClient,
+  });
+
+  assert.equal(result.coverage.status, 'recorded_activity_mature');
+  assert.deepEqual(result.coverage.matureWindows, ['d1', 'd7', 'd30']);
+});
+
 test('one failed connection never produces partial totals', async () => {
   const db = fixture('euchre');
 

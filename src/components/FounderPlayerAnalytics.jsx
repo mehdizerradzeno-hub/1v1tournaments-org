@@ -134,6 +134,15 @@ export default function FounderPlayerAnalytics() {
   const connected =
     playerActivity.status === 'recorded_activity';
 
+  const coverageStatus = playerActivity.coverage?.status || 'unavailable';
+  const coverageMessage = coverageStatus === 'not_collected'
+    ? 'Optional player analytics is not collected. Missing data is not zero.'
+    : coverageStatus === 'unavailable'
+      ? 'Player activity sources are unavailable. Missing data is not zero.'
+      : coverageStatus === 'recorded_activity_mature'
+        ? 'Recorded authenticated human activity has mature 30-day coverage from the reported start boundary.'
+        : 'Recorded authenticated human activity has partial coverage. Historical activity before the collection boundary is not inferred.';
+
   const combined = connected
     ? playerActivity.combined
     : null;
@@ -204,18 +213,12 @@ export default function FounderPlayerAnalytics() {
           All windows use America/New_York.
         </Text>
 
-        {!connected ? (
+        <Text style={styles.note}>{coverageMessage}</Text>
+        {connected ? (
           <Text style={styles.note}>
-            Game activity sources are not connected or
-            temporarily unavailable. Missing data is not zero.
+            Counts represent consenting authenticated human accounts. Today's window is incomplete.
           </Text>
-        ) : (
-          <Text style={styles.note}>
-            Counts represent recorded authenticated activity.
-            Today's window is incomplete. Historical collection
-            coverage is not yet verified.
-          </Text>
-        )}
+        ) : null}
       </Surface>
 
       <Surface style={styles.panel}>

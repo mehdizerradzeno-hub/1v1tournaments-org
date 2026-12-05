@@ -241,6 +241,10 @@ export function deletePlayerAccount(confirmation = 'DELETE') {
   });
 }
 
+export function setOptionalAnalyticsConsent(consent) {
+  return postPlayerAccountAction('set-optional-analytics', { consent });
+}
+
 async function postPlayerAccountAction(action, payload = {}) {
   const response = await fetchWithTimeout(ACCOUNT_ENDPOINT, {
     method: 'POST',
