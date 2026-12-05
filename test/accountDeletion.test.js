@@ -45,6 +45,17 @@ const account = {
   playerHandle: '@target',
 };
 
+async function confirmEuchreDeletion({ canonicalAccountId }) {
+  assert.equal(canonicalAccountId, 'acct_target');
+
+  return {
+    ok: true,
+    action: 'delete-account',
+    deletedAt: '2026-12-04T12:00:00.000Z',
+    sessionsRevoked: 0,
+  };
+}
+
 function stores() {
   return {
     'shared-account-aliases': new MemoryStore({
@@ -206,6 +217,7 @@ test(
     const result = await deleteCanonicalAccountFootprint(account, {
       stores: testStores,
       tombstoneId: 'deleted_test_player',
+      syncEuchreDeletion: confirmEuchreDeletion,
       syncSpadesDeletion: async ({
         canonicalAccountId,
         legacyV11AccountId,
@@ -229,6 +241,11 @@ test(
       tombstoneId: 'deleted_test_player',
       spadesCleanup: {
         ok: true,
+        sessionsRevoked: 0,
+      },
+      euchreCleanup: {
+        ok: true,
+        deletedAt: '2026-12-04T12:00:00.000Z',
         sessionsRevoked: 0,
       },
     });
@@ -372,6 +389,7 @@ test(
     const result = await deleteCanonicalAccountFootprint(account, {
       stores: testStores,
       tombstoneId: 'deleted_bridge_test',
+      syncEuchreDeletion: confirmEuchreDeletion,
       syncSpadesDeletion: async ({
         canonicalAccountId,
         legacyV11AccountId,
@@ -427,6 +445,7 @@ test('canonical deletion invokes the injected global Friends cleanup after game 
   const order = [];
   const result = await deleteCanonicalAccountFootprint(account, {
     stores: testStores,
+    syncEuchreDeletion: confirmEuchreDeletion,
     syncSpadesDeletion: async () => {
       order.push('spades');
       return { ok: true };
@@ -450,6 +469,7 @@ test(
       () =>
         deleteCanonicalAccountFootprint(account, {
           stores: testStores,
+          syncEuchreDeletion: confirmEuchreDeletion,
           syncSpadesDeletion: async () => {
             throw new Error('Spades unavailable');
           },
@@ -472,3 +492,72 @@ test(
     );
   },
 );
+
+
+test('Euchre deletion failure preserves Hub identity for retry', async () => {
+  const testStores = stores();
+
+  const options = {
+    stores: testStores,
+    syncSpadesDeletion: async () => ({ ok: true }),
+    syncEuchreDeletion: async () => {
+      throw new Error('Euchre unavailable');
+    },
+  };
+
+  await assert.rejects(
+    deleteCanonicalAccountFootprint(account, options),
+    /Euchre unavailable/,
+  );
+
+  assert.ok(await testStores['shared-account-aliases']
+    .get('by-alias/spades/target.json'));
+
+  assert.ok(await testStores['tournament-signups']
+    .get('summer-cup/target.json'));
+
+  const result = await deleteCanonicalAccountFootprint(
+    account,
+    {
+      ...options,
+      syncEuchreDeletion: confirmEuchreDeletion,
+    }
+  );
+
+  assert.equal(result.euchreCleanup.ok, true);
+
+  assert.equal(
+    await testStores['shared-account-aliases']
+      .get('by-alias/spades/target.json'),
+    null
+  );
+});
+
+test('both games must confirm before global Friends cleanup', async () => {
+  const order = [];
+
+  await deleteCanonicalAccountFootprint(account, {
+    stores: stores(),
+
+    syncSpadesDeletion: async () => {
+      order.push('spades');
+      return { ok: true };
+    },
+
+    syncEuchreDeletion: async (input) => {
+      order.push('euchre');
+      return confirmEuchreDeletion(input);
+    },
+
+    deleteFriendsForAccount: async () => {
+      order.push('friends');
+      return { relationshipsRemoved: 0 };
+    },
+  });
+
+  assert.deepEqual(order, [
+    'spades',
+    'euchre',
+    'friends',
+  ]);
+});

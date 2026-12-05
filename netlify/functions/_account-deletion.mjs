@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  euchreDeletionConfig,
+  syncEuchreAccountDeletion,
+} from './_euchre-account-deletion.mjs';
+
+import {
   accountCanonicalId,
   cleanEmail,
   cleanText,
@@ -319,6 +324,12 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
   const accountId = cleanText(account?.id);
   const email = cleanEmail(account?.email);
 
+  // Validate the Euchre integration before starting
+  // any irreversible cross-game deletion operations.
+  if (typeof options.syncEuchreDeletion !== 'function') {
+    euchreDeletionConfig(options);
+  }
+
   const aliasStore = resolveStore(options, 'shared-account-aliases');
   const aliases = await listAccountAliases(canonical, {
     store: aliasStore,
@@ -342,6 +353,13 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
   // store is approved. Keeping this dependency injectable lets the deletion
   // lifecycle remove every global edge atomically with that future authority
   // without treating independent Blob records as a friend graph.
+  // Preserve Hub credentials and aliases until both
+  // game services confirm their deletion operations.
+  const euchreCleanup = await syncEuchreAccountDeletion(
+    { canonicalAccountId: canonical },
+    options,
+  );
+
   const friendsCleanup = typeof options.deleteFriendsForAccount === 'function'
     ? await options.deleteFriendsForAccount({ canonicalAccountId: canonical })
     : null;
@@ -386,6 +404,7 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
     signupsAnonymized,
     tombstoneId,
     spadesCleanup,
+    euchreCleanup,
     ...(friendsCleanup ? { friendsCleanup } : {}),
   };
 }
