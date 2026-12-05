@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import test from 'node:test';
 
 import {
@@ -17,6 +18,22 @@ function storeFixture() {
     async setJSON(key, value) { records.set(key, value); },
     async delete(key) { records.delete(key); },
   };
+}
+
+async function listenHttp(handler) {
+  const server = createServer(handler);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const address = server.address();
+  return { server, url: `http://127.0.0.1:${address.port}` };
+}
+
+async function readJsonRequest(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
 test('optional analytics is undecided by default and has no separate identity', async () => {
@@ -90,4 +107,59 @@ test('cross-game preference sync reports delayed failure without opening collect
   assert.equal(calls.length, 2);
   assert.equal(JSON.parse(calls[0].options.body).consent, 'denied');
   assert.equal(JSON.parse(calls[1].options.body).consent, 'denied');
+});
+
+test('cross-game preference sync uses the actual game-specific HTTP auth contracts', async () => {
+  const requests = [];
+  const handler = (game) => async (request, response) => {
+    requests.push({
+      game,
+      method: request.method,
+      path: request.url,
+      authorization: request.headers.authorization,
+      customToken: request.headers['x-account-analytics-token'],
+      body: await readJsonRequest(request),
+    });
+    response.writeHead(200, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({ ok: true }));
+  };
+  const spades = await listenHttp(handler('spades'));
+  const euchre = await listenHttp(handler('euchre'));
+  const token = 'x'.repeat(32);
+  try {
+    const result = await syncOptionalAnalyticsConsent('acct_privacy_http_001', 'granted', {
+      environment: {
+        ACCOUNT_ANALYTICS_SYNC_TOKEN: token,
+        SPADES_ANALYTICS_OPT_OUT_SYNC_URL: `${spades.url}/api/spades/analytics-opt-out`,
+        EUCHRE_ANALYTICS_OPT_OUT_SYNC_URL: `${euchre.url}/api/account/analytics-opt-out`,
+      },
+    });
+
+    assert.deepEqual(result, [
+      { game: 'spades', status: 'confirmed' },
+      { game: 'euchre', status: 'confirmed' },
+    ]);
+    assert.deepEqual(requests.map(({ game, method, path }) => ({ game, method, path })), [
+      { game: 'spades', method: 'POST', path: '/api/spades/analytics-opt-out' },
+      { game: 'euchre', method: 'POST', path: '/api/account/analytics-opt-out' },
+    ]);
+
+    const spadesRequest = requests.find((request) => request.game === 'spades');
+    const euchreRequest = requests.find((request) => request.game === 'euchre');
+    assert.equal(spadesRequest.customToken, token);
+    assert.equal(spadesRequest.authorization, undefined);
+    assert.equal(euchreRequest.authorization, `Bearer ${token}`);
+    assert.equal(euchreRequest.customToken, undefined);
+    assert.deepEqual(spadesRequest.body, euchreRequest.body);
+    assert.deepEqual(spadesRequest.body, {
+      action: 'set-optional-analytics',
+      canonicalAccountId: 'acct_privacy_http_001',
+      consent: 'granted',
+    });
+  } finally {
+    await Promise.all([
+      new Promise((resolve) => spades.server.close(resolve)),
+      new Promise((resolve) => euchre.server.close(resolve)),
+    ]);
+  }
 });

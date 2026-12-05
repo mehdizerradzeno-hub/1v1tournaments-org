@@ -103,7 +103,9 @@ async function syncOne(game, canonicalAccountId, consent, options = {}) {
     redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
-      'x-account-analytics-token': token,
+      ...(game === 'euchre'
+        ? { Authorization: `Bearer ${token}` }
+        : { 'x-account-analytics-token': token }),
     },
     body: JSON.stringify({
       action: 'set-optional-analytics',
