@@ -237,3 +237,37 @@ test('reporting results do not expose account IDs', async () => {
     /shared-player|spades-player|euchre-player/
   );
 });
+
+test('authenticated endpoint transport deduplicates pseudonyms without exposing subjects', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push([url, options.headers.authorization]);
+    const game = String(url).includes('spades') ? 'spades' : 'euchre';
+    return new Response(JSON.stringify({
+      ok: true,
+      game,
+      subjects: game === 'spades'
+        ? [{ pseudonym: 'h1_shared', lastActivityDate: '2026-12-04' }, { pseudonym: 'h1_spades', lastActivityDate: '2026-12-04' }]
+        : [{ pseudonym: 'h1_shared', lastActivityDate: '2026-12-04' }, { pseudonym: 'h1_euchre', lastActivityDate: '2026-12-03' }],
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const result = await readConfiguredPlayerActivity({
+      environment: {
+        FIRST_PARTY_ANALYTICS_GAME_REPORTING_ENABLED: '1',
+        FIRST_PARTY_ANALYTICS_REPORTING_TOKEN: 'r'.repeat(32),
+        SPADES_ANALYTICS_REPORTING_ENDPOINT: 'https://spades.example.test/api/founder/reporting/player-activity',
+        EUCHRE_ANALYTICS_REPORTING_ENDPOINT: 'https://euchre.example.test/api/founder/reporting/player-activity',
+      },
+      now,
+    });
+    assert.equal(result.combined.dau, 2);
+    assert.equal(result.combined.wau, 3);
+    assert.equal(result.combined.mau, 3);
+    assert.doesNotMatch(JSON.stringify(result), /h1_shared|h1_spades|h1_euchre/);
+    assert.deepEqual(calls.map(([, authorization]) => authorization), ['Bearer ' + 'r'.repeat(32), 'Bearer ' + 'r'.repeat(32)]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -81,6 +81,41 @@ function coverageBoundary(environment, game) {
   return Number.isFinite(timestamp) ? new Date(timestamp) : null;
 }
 
+function reportingEndpointConfig(environment, game) {
+  const raw = String(environment[`${game.toUpperCase()}_ANALYTICS_REPORTING_ENDPOINT`] || '').trim();
+  const token = String(environment.FIRST_PARTY_ANALYTICS_REPORTING_TOKEN || '').trim();
+  if (!raw || !token) throw new Error('Reporting endpoint is not configured');
+  const url = new URL(raw);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('Invalid reporting endpoint');
+  }
+  return { url: url.toString(), token };
+}
+
+async function readReportingEndpoint({ environment, game, signal }) {
+  const { url, token } = reportingEndpointConfig(environment, game);
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      accept: 'application/json',
+    },
+    body: JSON.stringify({ windowDays: 30 }),
+    signal,
+  });
+  if (!response.ok) throw new Error(`Reporting endpoint unavailable: ${response.status}`);
+  const payload = await response.json();
+  if (!payload || payload.ok !== true || payload.game !== game || !Array.isArray(payload.subjects)) {
+    throw new Error('Invalid reporting endpoint response');
+  }
+  if (payload.subjects.length > 50000) throw new Error('Activity report limit exceeded');
+  return payload.subjects.map(subject => ({
+    subject_key: subject?.pseudonym,
+    last_activity_date: subject?.lastActivityDate,
+  }));
+}
+
 function coverageFor(environment, now, status, gameStarts = []) {
   const healthConfirmed = String(
     environment.FIRST_PARTY_ANALYTICS_COVERAGE_HEALTH_CONFIRMED || ''
@@ -150,6 +185,36 @@ export async function readConfiguredPlayerActivity({
   }
 
   try {
+    const endpointMode = Boolean(
+      environment.SPADES_ANALYTICS_REPORTING_ENDPOINT &&
+      environment.EUCHRE_ANALYTICS_REPORTING_ENDPOINT
+    );
+    if (endpointMode) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6500);
+      try {
+        const results = await Promise.all([
+          readReportingEndpoint({ environment, game: 'spades', signal: controller.signal }),
+          readReportingEndpoint({ environment, game: 'euchre', signal: controller.signal }),
+        ]);
+        const report = summarizePlayerActivity({
+          spades: results[0],
+          euchre: results[1],
+          now,
+        });
+        return {
+          status: 'recorded_activity',
+          ...report,
+          coverage: coverageFor(environment, now, 'recorded_activity', [
+            coverageBoundary(environment, 'spades'),
+            coverageBoundary(environment, 'euchre'),
+          ]),
+        };
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
     const spadesConfig = reportingDatabaseConfig(
       environment.SPADES_ANALYTICS_REPORTING_DATABASE_URL
     );
