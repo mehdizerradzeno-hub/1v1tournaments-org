@@ -89,6 +89,7 @@ export function createFounderAnalyticsHandler({
       return json(403, { error: 'Access denied.' });
     }
 
+    let stage = 'storage_context';
     try {
       if (event.blobs) connectLambda(event);
 
@@ -111,6 +112,7 @@ export function createFounderAnalyticsHandler({
         store: strongReader(deletionStore()),
       });
 
+      stage = 'founder_authorization';
       const access = await authorizeFounderAnalytics({
         environment,
         resolveSession: () => resolveAccount(event),
@@ -129,6 +131,7 @@ export function createFounderAnalyticsHandler({
         });
       }
 
+      stage = 'registration_inventory';
       const registration = await readPlayerRegistrationAnalytics({
         environment,
         pages: inventoryPages(accountStore()),
@@ -141,14 +144,29 @@ export function createFounderAnalyticsHandler({
         isDeleted: deleted,
       });
 
+      stage = 'game_activity';
       return json(200, {
         ok: true,
         registration,
         playerActivity: await readActivity({ environment }),
       });
 
-    } catch {
-      console.warn('Founder analytics report unavailable');
+    } catch (error) {
+      const knownReasons = new Map([
+        ['Account pagination unavailable', 'pagination_unavailable'],
+        ['Account pagination limit exceeded', 'pagination_limit'],
+        ['Account inventory incomplete', 'inventory_incomplete'],
+        ['Invalid account inventory record', 'invalid_account_record'],
+        ['Invalid account inventory page', 'invalid_inventory_page'],
+        ['Invalid account inventory key', 'invalid_inventory_key'],
+        ['Account inventory limit exceeded', 'inventory_limit'],
+        ['Invalid reporting date', 'invalid_date'],
+      ]);
+
+      console.warn('Founder analytics report unavailable', {
+        stage,
+        reason: knownReasons.get(error?.message) || 'unclassified',
+      });
 
       return json(503, {
         error: 'Founder analytics temporarily unavailable.',
