@@ -102,6 +102,7 @@ async function readReportingEndpoint({ environment, game, signal }) {
       accept: 'application/json',
     },
     body: JSON.stringify({ windowDays: 30 }),
+    redirect: 'error',
     signal,
   });
   if (!response.ok) throw new Error(`Reporting endpoint unavailable: ${response.status}`);

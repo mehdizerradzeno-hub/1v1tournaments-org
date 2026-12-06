@@ -243,6 +243,7 @@ test('authenticated endpoint transport deduplicates pseudonyms without exposing 
   const calls = [];
   globalThis.fetch = async (url, options) => {
     calls.push([url, options.headers.authorization]);
+    assert.equal(options.redirect, 'error');
     const game = String(url).includes('spades') ? 'spades' : 'euchre';
     return new Response(JSON.stringify({
       ok: true,
