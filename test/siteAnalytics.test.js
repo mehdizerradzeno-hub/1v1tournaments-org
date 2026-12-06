@@ -192,3 +192,77 @@ test('site analytics uses supported cached reads and retries ETag conflicts', as
   assert.equal(writes[1].options.onlyIfMatch, 'current-etag');
   assert.equal(aggregate.pages['/leaderboard'], 1);
 });
+
+
+test('founder-only site reporting rejects unauthorized requests', async () => {
+  const { default: handler } = await import(
+    '../netlify/functions/site-analytics.mjs'
+  );
+
+  const previous = {
+    enabled: process.env.FIRST_PARTY_ANALYTICS_REPORTING_ENABLED,
+    founders: process.env.FIRST_PARTY_ANALYTICS_FOUNDER_ACCOUNT_IDS,
+  };
+
+  const endpoint =
+    'https://1v1tournaments.org/.netlify/functions/site-analytics';
+
+  try {
+    process.env.FIRST_PARTY_ANALYTICS_REPORTING_ENABLED = '1';
+    process.env.FIRST_PARTY_ANALYTICS_FOUNDER_ACCOUNT_IDS =
+      'synthetic-founder';
+
+    const anonymous = await handler(new Request(endpoint));
+    assert.equal(anonymous.status, 401);
+    assert.equal(anonymous.headers.get('Cache-Control'), 'no-store');
+    assert.equal((await anonymous.json()).summary, undefined);
+
+    const bearer = await handler(new Request(endpoint, {
+      headers: { Authorization: 'Bearer synthetic-admin-token' },
+    }));
+    assert.equal(bearer.status, 401);
+    assert.equal((await bearer.json()).summary, undefined);
+
+    const crossSite = await handler(new Request(endpoint, {
+      headers: { 'sec-fetch-site': 'cross-site' },
+    }));
+    assert.equal(crossSite.status, 403);
+
+    process.env.FIRST_PARTY_ANALYTICS_REPORTING_ENABLED = '0';
+
+    const disabled = await handler(new Request(endpoint));
+    assert.equal(disabled.status, 404);
+
+    const malformedTelemetry = await handler(new Request(endpoint, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://1v1tournaments.org',
+        'sec-fetch-site': 'same-origin',
+        'Content-Type': 'application/json',
+      },
+      body: '{',
+    }));
+
+    assert.equal(malformedTelemetry.status, 400);
+
+    const foreignTelemetry = await handler(new Request(endpoint, {
+      method: 'POST',
+      headers: {
+        Origin: 'https://foreign.invalid',
+        'sec-fetch-site': 'cross-site',
+      },
+      body: '{}',
+    }));
+
+    assert.equal(foreignTelemetry.status, 403);
+
+  } finally {
+    for (const [key, value] of [
+      ['FIRST_PARTY_ANALYTICS_REPORTING_ENABLED', previous.enabled],
+      ['FIRST_PARTY_ANALYTICS_FOUNDER_ACCOUNT_IDS', previous.founders],
+    ]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

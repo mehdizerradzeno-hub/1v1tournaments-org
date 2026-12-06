@@ -177,6 +177,18 @@ export async function fetchSiteAnalytics({ days = 30, token = '' } = {}) {
   return result;
 }
 
+function notifyAnalyticsAccountChanged(account) {
+  if (
+    typeof globalThis.dispatchEvent !== 'function' ||
+    typeof globalThis.CustomEvent !== 'function'
+  ) return;
+
+  globalThis.dispatchEvent(new CustomEvent(
+    'one-v-one-tournaments-player-account-changed',
+    { detail: { account } }
+  ));
+}
+
 export async function createPlayerAccount(payload) {
   const response = await fetch(ACCOUNT_ENDPOINT, {
     method: 'POST',
@@ -192,6 +204,7 @@ export async function createPlayerAccount(payload) {
     throw new Error(result?.error || 'Player account could not be created.');
   }
 
+  notifyAnalyticsAccountChanged(result.account || null);
   return result;
 }
 
@@ -214,6 +227,7 @@ export async function loginPlayerAccount(payload) {
     throw new Error(result?.error || 'Player account could not be opened.');
   }
 
+  notifyAnalyticsAccountChanged(result.account || null);
   return result;
 }
 
@@ -232,6 +246,7 @@ export async function logoutPlayerAccount() {
     throw new Error(result?.error || 'Player account could not be signed out.');
   }
 
+  notifyAnalyticsAccountChanged(null);
   return result;
 }
 

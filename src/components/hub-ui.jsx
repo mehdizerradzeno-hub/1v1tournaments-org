@@ -758,11 +758,20 @@ export function HubScreen({
   const [playerAccount, setPlayerAccount] = useState(null);
   const [playerAccountLoading, setPlayerAccountLoading] = useState(true);
   const [navTournamentSlug, setNavTournamentSlug] = useState(null);
+  const [founderAccess, setFounderAccess] = useState(null);
   const hasAccountOverride = accountOverride !== undefined || accountLoadingOverride !== undefined;
   const resolvedPlayerAccount = hasAccountOverride ? accountOverride || null : playerAccount;
   const resolvedPlayerAccountLoading = hasAccountOverride
     ? Boolean(accountLoadingOverride)
     : playerAccountLoading;
+  const founderAccountId = resolvedPlayerAccount?.canonicalAccountId
+    || resolvedPlayerAccount?.id || null;
+  const canViewFounderAnalytics = Boolean(
+    !resolvedPlayerAccountLoading &&
+    founderAccountId &&
+    founderAccess?.accountId === founderAccountId &&
+    founderAccess?.authorized === true
+  );
   const primaryPaths = buildPrimaryPaths(navTournamentSlug);
   const fallbackAccountPath = navTournamentSlug
     ? buildTournamentAccountPath(
@@ -788,6 +797,62 @@ export function HubScreen({
   const showInlineMobileNav = false;
   const showStickyActionCopy = hasHydratedViewport && width >= 430;
   const compactHero = heroVariant === 'compact';
+  useEffect(() => {
+    setFounderAccess(null);
+
+    if (!isHydrated || resolvedPlayerAccountLoading || !founderAccountId) {
+      return undefined;
+    }
+
+    const controller = new AbortController();
+
+    const clearAccess = () => {
+      controller.abort();
+      setFounderAccess(null);
+    };
+
+    globalThis.addEventListener?.(
+      PLAYER_ACCOUNT_CHANGED_EVENT, clearAccess
+    );
+
+    async function checkFounderAccess() {
+      try {
+        const response = await fetch(
+          '/.netlify/functions/founder-player-analytics?access=1',
+          {
+            credentials: 'include',
+            cache: 'no-store',
+            redirect: 'error',
+            signal: controller.signal,
+          }
+        );
+
+        if (!response.ok) return;
+
+        const result = await response.json();
+
+        if (!controller.signal.aborted && result?.authorized === true) {
+          setFounderAccess({
+            accountId: founderAccountId,
+            authorized: true,
+          });
+        }
+      } catch {
+        // Fail closed: no founder navigation on request failure.
+      }
+    }
+
+    void checkFounderAccess();
+
+    return () => {
+      controller.abort();
+      globalThis.removeEventListener?.(
+        PLAYER_ACCOUNT_CHANGED_EVENT, clearAccess
+      );
+    };
+  }, [isHydrated, resolvedPlayerAccountLoading,
+      founderAccountId, resolvedPlayerAccount]);
+
   const documentTitle = getDocumentTitle(title);
   const description = String(lead || subtitle || 'Competitive Spades and Euchre tournaments.').trim();
   const canonicalPath = pathname === '/' ? '' : pathname;
@@ -939,6 +1004,12 @@ export function HubScreen({
                   </Pressable>
                 </Link>
                 <View style={styles.brandUtility}>
+                  {canViewFounderAnalytics ? (
+                    <ActionButton href="/admin/analytics"
+                      variant="secondary" style={styles.brandButton}>
+                      Analytics Hub
+                    </ActionButton>
+                  ) : null}
                   {resolvedPlayerAccount?.hostApproved ? (
                     <ActionButton href="/admin" variant="secondary" style={styles.brandButton}>
                       Admin

@@ -51,10 +51,9 @@ export default function AdminHomeScreen() {
         </Surface>
       </Section>)}
     </View>
-    <Section title="Site tools" description="Audience insights and sponsor management.">
+    <Section title="Site tools" description="Sponsor management.">
       <Surface style={styles.toolsPanel}>
         <View style={styles.tools}>
-          <ActionButton href="/admin/analytics" variant="secondary" style={styles.action}>Site analytics</ActionButton>
           <ActionButton href="/admin/sponsors" variant="secondary" style={styles.action}>Sponsors</ActionButton>
         </View>
         <Text style={styles.note}>Use your approved host account to access these tools.</Text>

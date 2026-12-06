@@ -2086,9 +2086,6 @@ export default function AdminScreen() {
           </View>
 
           <View style={styles.quickActionGrid}>
-            <ActionButton href="/admin/analytics" style={styles.quickActionButton} variant="secondary">
-              Site analytics
-            </ActionButton>
             <ActionButton href={tournamentPath} style={styles.quickActionButton} variant="secondary">
               Open event page
             </ActionButton>

@@ -1,9 +1,17 @@
 import { Buffer } from 'node:buffer';
 
-import { connectLambda } from '@netlify/blobs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
-import { getStoreWithFallback } from './_account-utils.mjs';
-import { requireTournamentAdmin } from './_host-auth.mjs';
+import {
+  getStoreWithFallback,
+  getAccountFromEvent,
+  getAccountByEmail,
+  isAccountDeleted,
+} from './_account-utils.mjs';
+import {
+  authorizeFounderAnalytics,
+  founderReportingEnabled,
+} from './_founder-analytics-auth.mjs';
 import {
   applySiteAnalyticsEvent,
   createDailySiteAnalytics,
@@ -155,10 +163,45 @@ async function loadRecentAggregates(store, days) {
 }
 
 async function handleRead(event) {
-  const access = await requireTournamentAdmin(event);
+  if (!founderReportingEnabled()) {
+    return json(event, 404, { error: 'Not found.' });
+  }
 
-  if (access.error) {
-    return json(event, access.error.statusCode, { error: access.error.message });
+  const fetchSite = String(
+    event.headers?.['sec-fetch-site'] ||
+    event.headers?.['Sec-Fetch-Site'] || ''
+  ).toLowerCase();
+
+  if (fetchSite === 'cross-site') {
+    return json(event, 403, { error: 'Access denied.' });
+  }
+
+  function strongReader(name) {
+    const store = getStoreWithFallback(name);
+    return {
+      get(key, options = {}) {
+        return store.get(key, {
+          ...options,
+          consistency: 'strong',
+        });
+      },
+    };
+  }
+
+  const access = await authorizeFounderAnalytics({
+    resolveSession: () => getAccountFromEvent(event),
+    resolvePersistedAccount: account => getAccountByEmail(account.email, {
+      store: strongReader('player-accounts'),
+    }),
+    isDeleted: id => isAccountDeleted(id, {
+      store: strongReader('player-account-deletions'),
+    }),
+  });
+
+  if (!access.authorized) {
+    return json(event, access.statusCode, {
+      error: 'Founder analytics access unavailable.',
+    });
   }
 
   const days = parseDays(event);
@@ -202,10 +245,7 @@ async function handleWrite(event) {
   return json(event, 202, { ok: true });
 }
 
-export async function handler(event) {
-  if (event.blobs) {
-    connectLambda(event);
-  }
+export async function handleSiteAnalyticsRequest(event) {
 
   if (event.httpMethod === 'OPTIONS') {
     return json(event, 204, {});
@@ -220,9 +260,13 @@ export async function handler(event) {
       return await handleWrite(event);
     }
 
-    return json(event, 405, { error: 'Use GET for host reports or POST for anonymous telemetry.' });
+    return json(event, 405, { error: 'Use GET for founder reports or POST for anonymous telemetry.' });
   } catch (error) {
-    console.error('Site analytics request failed', error);
+    console.error('Site analytics request failed');
     return json(event, 503, { error: 'Site analytics are temporarily unavailable.' });
   }
+}
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleSiteAnalyticsRequest);
 }

@@ -138,6 +138,10 @@ export function createFounderAnalyticsHandler({
         });
       }
 
+      if (event.queryStringParameters?.access === '1') {
+        return json(200, { authorized: true });
+      }
+
       stage = 'registration_inventory';
       const registration = await readPlayerRegistrationAnalytics({
         environment,

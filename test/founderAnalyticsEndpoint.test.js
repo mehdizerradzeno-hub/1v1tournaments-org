@@ -284,3 +284,67 @@ test('native founder entry point preserves storage context', async () => {
     }
   }
 });
+
+
+test('founder capability avoids inventory and activity reads', async () => {
+  const f = fixture();
+
+  const response = await f.handler({
+    ...event,
+    queryStringParameters: { access: '1' },
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body), {
+    authorized: true,
+  });
+  assert.equal(response.headers['Cache-Control'], 'private, no-store');
+  assert.ok(!f.calls.includes('inventory'));
+  assert.ok(!f.calls.includes('activity'));
+});
+
+test('founder capability rejects signed-out and ordinary host sessions', async () => {
+  for (const account of [null, { ...player, hostApproved: true }]) {
+    const f = fixture({
+      resolveAccount: async () => account,
+    });
+
+    const response = await f.handler({
+      ...event,
+      queryStringParameters: { access: '1' },
+    });
+
+    assert.equal(response.statusCode, account ? 403 : 401);
+    assert.notEqual(JSON.parse(response.body).authorized, true);
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('founder capability fails closed on storage failure', async () => {
+  const f = fixture({
+    getStore() {
+      throw new Error('Synthetic private storage failure');
+    },
+  });
+
+  const response = await f.handler({
+    ...event,
+    queryStringParameters: { access: '1' },
+  });
+
+  assert.equal(response.statusCode, 503);
+  assert.notEqual(JSON.parse(response.body).authorized, true);
+  assert.doesNotMatch(response.body, /Synthetic private/);
+});
+
+test('founder capability respects the reporting disable switch', async () => {
+  const f = fixture({ environment: {} });
+
+  const response = await f.handler({
+    ...event,
+    queryStringParameters: { access: '1' },
+  });
+
+  assert.equal(response.statusCode, 404);
+  assert.deepEqual(f.calls, []);
+});

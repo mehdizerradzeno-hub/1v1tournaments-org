@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import FounderPlayerAnalytics from '../components/FounderPlayerAnalytics.jsx';
 import { StyleSheet, Text, View } from 'react-native';
@@ -16,6 +16,8 @@ import { fetchPlayerAccount, fetchSiteAnalytics } from '../lib/tournamentHosting
 import { theme } from '../lib/theme.js';
 
 const REPORT_DAYS = 30;
+const ACCOUNT_CHANGED_EVENT =
+  'one-v-one-tournaments-player-account-changed';
 
 function formatVitalValue(metric, value) {
   if (!Number.isFinite(Number(value))) return 'Not yet provided';
@@ -75,17 +77,24 @@ function DataRow({ label, value, meta }) {
 export default function AnalyticsAdminScreen() {
   const [accountState, setAccountState] = useState({ loading: true, account: null, error: '' });
   const [reportState, setReportState] = useState({ loading: false, report: null, error: '' });
+  const [sessionRevision, setSessionRevision] = useState(0);
+  const requestGeneration = useRef(0);
   const account = accountState.account;
-  const canReview = Boolean(account?.hostApproved);
+  const canReview = accountState.founderAuthorized === true;
   const summary = reportState.report?.summary || null;
 
   async function loadReport() {
+    if (!canReview) return;
+
+    const generation = ++requestGeneration.current;
     setReportState((current) => ({ ...current, loading: true, error: '' }));
 
     try {
       const report = await fetchSiteAnalytics({ days: REPORT_DAYS });
+      if (generation !== requestGeneration.current) return;
       setReportState({ loading: false, report, error: '' });
     } catch (error) {
+      if (generation !== requestGeneration.current) return;
       setReportState({
         loading: false,
         report: null,
@@ -95,24 +104,87 @@ export default function AnalyticsAdminScreen() {
   }
 
   useEffect(() => {
+    const invalidateSession = () => {
+      requestGeneration.current++;
+      setAccountState({
+        loading: true,
+        account: null,
+        founderAuthorized: false,
+        error: '',
+      });
+      setReportState({
+        loading: false,
+        report: null,
+        error: '',
+      });
+      setSessionRevision(value => value + 1);
+    };
+
+    globalThis.addEventListener?.(
+      ACCOUNT_CHANGED_EVENT, invalidateSession
+    );
+    globalThis.addEventListener?.(
+      'focus', invalidateSession
+    );
+
+    return () => {
+      requestGeneration.current++;
+      globalThis.removeEventListener?.(
+        ACCOUNT_CHANGED_EVENT, invalidateSession
+      );
+      globalThis.removeEventListener?.(
+        'focus', invalidateSession
+      );
+    };
+  }, []);
+
+  useEffect(() => {
     let active = true;
+    const generation = ++requestGeneration.current;
+    const isCurrent = () =>
+      active && generation === requestGeneration.current;
 
     async function load() {
       try {
         const result = await fetchPlayerAccount();
         const nextAccount = result.account || null;
 
-        if (!active) return;
-        setAccountState({ loading: false, account: nextAccount, error: '' });
+        if (!isCurrent()) return;
+        let founderAuthorized = false;
 
-        if (nextAccount?.hostApproved) {
+        if (nextAccount) {
+          const access = await fetch(
+            '/.netlify/functions/founder-player-analytics?access=1',
+            {
+              credentials: 'include',
+              cache: 'no-store',
+              redirect: 'error',
+            }
+          );
+
+          if (access.ok) {
+            const result = await access.json();
+            founderAuthorized = result?.authorized === true;
+          }
+        }
+
+        if (!isCurrent()) return;
+
+        setAccountState({
+          loading: false,
+          account: nextAccount,
+          founderAuthorized,
+          error: '',
+        });
+
+        if (founderAuthorized) {
           setReportState((current) => ({ ...current, loading: true, error: '' }));
 
           try {
             const report = await fetchSiteAnalytics({ days: REPORT_DAYS });
-            if (active) setReportState({ loading: false, report, error: '' });
+            if (isCurrent()) setReportState({ loading: false, report, error: '' });
           } catch (error) {
-            if (active) {
+            if (isCurrent()) {
               setReportState({
                 loading: false,
                 report: null,
@@ -122,7 +194,7 @@ export default function AnalyticsAdminScreen() {
           }
         }
       } catch (error) {
-        if (active) {
+        if (isCurrent()) {
           setAccountState({
             loading: false,
             account: null,
@@ -136,7 +208,7 @@ export default function AnalyticsAdminScreen() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [sessionRevision]);
 
   const totalActivity = (summary?.totals?.pageViews || 0) + (summary?.totals?.linkClicks || 0);
   const hasData = totalActivity > 0 || (summary?.totals?.vitalSamples || 0) > 0;
@@ -147,26 +219,26 @@ export default function AnalyticsAdminScreen() {
         { label: 'Tournament admin', href: '/admin', variant: 'secondary' },
         ...(canReview ? [{ label: reportState.loading ? 'Refreshing...' : 'Refresh report', onPress: loadReport }] : []),
       ]}
-      eyebrow="Host analytics"
+      eyebrow="Founder workspace"
       footerNote="Analytics are anonymous daily aggregates. The site does not store raw events or unique visitor identifiers."
       heroVariant="compact"
       lead="Review route demand, navigation clicks, and field Core Web Vitals without collecting personal data."
       stickyActions={false}
       subtitle={`Rolling ${REPORT_DAYS}-day operational view`}
-      title="Site performance analytics">
-      {!accountState.loading && account ? (
+      title="Analytics Hub">
+      {!accountState.loading && canReview && account ? (
         <FounderPlayerAnalytics
           key={account.canonicalAccountId || account.id}
         />
       ) : null}
 
       {accountState.loading ? (
-        <EmptyState body="Checking your host-approved account." title="Loading analytics access" />
+        <EmptyState body="Checking your founder authorization." title="Loading analytics access" />
       ) : !canReview ? (
         <EmptyState
           action={<ActionButton href="/account">Sign in</ActionButton>}
-          body={accountState.error || 'Sign in with a host-approved account before reviewing private site aggregates.'}
-          title="Host access required"
+          body={accountState.error || 'This private workspace requires an authorized founder account.'}
+          title="Founder access required"
         />
       ) : reportState.error ? (
         <EmptyState
