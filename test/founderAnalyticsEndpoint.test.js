@@ -213,3 +213,74 @@ test('storage failure returns a sanitized unavailable response', async () => {
     /Synthetic private credential/
   );
 });
+
+
+test('native founder entry point preserves storage context', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { default: netlifyHandler } = await import(
+    '../netlify/functions/founder-player-analytics.mjs'
+  );
+
+  const source = readFileSync(
+    new URL(
+      '../netlify/functions/founder-player-analytics.mjs',
+      import.meta.url
+    ),
+    'utf8'
+  );
+
+  assert.equal(typeof netlifyHandler, 'function');
+
+  assert.match(
+    source,
+    /export default function netlifyHandler/
+  );
+
+  assert.doesNotMatch(
+    source,
+    /export (?:async )?function handler\b|export const handler\b|connectLambda/
+  );
+
+  assert.match(
+    source,
+    /handleNetlifyWebRequest\(request, handleFounderAnalyticsRequest\)/
+  );
+
+  assert.match(source, /consistency: 'strong'/);
+
+  const previous =
+    process.env.FIRST_PARTY_ANALYTICS_REPORTING_ENABLED;
+
+  try {
+    process.env.FIRST_PARTY_ANALYTICS_REPORTING_ENABLED = '1';
+
+    const response = await netlifyHandler(
+      new Request(
+        'https://synthetic.invalid/.netlify/functions/founder-player-analytics',
+        {
+          method: 'GET',
+          headers: {
+            'sec-fetch-site': 'cross-site',
+            blobs: 'untrusted-client-context',
+          },
+        }
+      )
+    );
+
+    assert.equal(response.status, 403);
+    assert.equal(
+      response.headers.get('Cache-Control'),
+      'private, no-store'
+    );
+
+    assert.deepEqual(await response.json(), {
+      error: 'Access denied.',
+    });
+  } finally {
+    if (previous === undefined) {
+      delete process.env.FIRST_PARTY_ANALYTICS_REPORTING_ENABLED;
+    } else {
+      process.env.FIRST_PARTY_ANALYTICS_REPORTING_ENABLED = previous;
+    }
+  }
+});

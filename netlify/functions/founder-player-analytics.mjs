@@ -1,5 +1,5 @@
 
-import { connectLambda } from '@netlify/blobs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
 import {
   readConfiguredPlayerActivity,
@@ -91,7 +91,6 @@ export function createFounderAnalyticsHandler({
 
     let stage = 'storage_context';
     try {
-      if (event.blobs) connectLambda(event);
 
       let accounts;
       let deletions;
@@ -227,4 +226,8 @@ export function createFounderAnalyticsHandler({
   };
 }
 
-export const handler = createFounderAnalyticsHandler();
+const handleFounderAnalyticsRequest = createFounderAnalyticsHandler();
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleFounderAnalyticsRequest);
+}
