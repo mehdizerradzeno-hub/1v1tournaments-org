@@ -115,14 +115,22 @@ export function createFounderAnalyticsHandler({
       stage = 'founder_authorization';
       const access = await authorizeFounderAnalytics({
         environment,
-        resolveSession: () => resolveAccount(event),
+        resolveSession: () => {
+          stage = 'resolve_session';
+          return resolveAccount(event);
+        },
 
-        resolvePersistedAccount: account =>
-          getAccountByEmail(account.email, {
+        resolvePersistedAccount: account => {
+          stage = 'persisted_account_strong_read';
+          return getAccountByEmail(account.email, {
             store: strongReader(accountStore()),
-          }),
+          });
+        },
 
-        isDeleted: deleted,
+        isDeleted: id => {
+          stage = 'deletion_marker_strong_read';
+          return deleted(id);
+        },
       });
 
       if (!access.authorized) {
@@ -163,9 +171,53 @@ export function createFounderAnalyticsHandler({
         ['Invalid reporting date', 'invalid_date'],
       ]);
 
+      const message = String(error?.message || '');
+      const errorClass = String(
+        error?.constructor?.name || error?.name || ''
+      );
+
+      const safeClasses = new Set([
+        'BlobsConsistencyError',
+        'BlobsInternalError',
+        'MissingBlobsEnvironmentError',
+        'InvalidBlobsRegionError',
+        'TypeError',
+        'SyntaxError',
+        'ReferenceError',
+        'AbortError',
+      ]);
+
+      let reason = knownReasons.get(message);
+
+      if (!reason) {
+        if (
+          errorClass === 'BlobsConsistencyError' ||
+          /strong consistency|uncachedEdgeURL/i.test(message)
+        ) {
+          reason = 'strong_consistency_failure';
+        } else if (
+          errorClass === 'MissingBlobsEnvironmentError'
+        ) {
+          reason = 'missing_storage_environment';
+        } else if (
+          /unauthorized|forbidden|401|403/i.test(message)
+        ) {
+          reason = 'storage_access_rejected';
+        } else if (
+          /fetch failed|network|timeout/i.test(message)
+        ) {
+          reason = 'storage_network_failure';
+        } else {
+          reason = 'unclassified';
+        }
+      }
+
       console.warn('Founder analytics report unavailable', {
         stage,
-        reason: knownReasons.get(error?.message) || 'unclassified',
+        reason,
+        errorClass: safeClasses.has(errorClass)
+          ? errorClass
+          : 'other',
       });
 
       return json(503, {
