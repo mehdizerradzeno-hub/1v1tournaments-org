@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import FounderPlayerAnalytics from '../components/FounderPlayerAnalytics.jsx';
+import FounderAcquisitionAnalytics from '../components/FounderAcquisitionAnalytics.jsx';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -220,15 +221,21 @@ export default function AnalyticsAdminScreen() {
         ...(canReview ? [{ label: reportState.loading ? 'Refreshing...' : 'Refresh report', onPress: loadReport }] : []),
       ]}
       eyebrow="Founder workspace"
-      footerNote="Analytics are anonymous daily aggregates. The site does not store raw events or unique visitor identifiers."
+      footerNote="Website telemetry, optional browser acquisition, and player analytics are separate measurement systems with distinct privacy and retention controls."
       heroVariant="compact"
-      lead="Review route demand, navigation clicks, and field Core Web Vitals without collecting personal data."
+      lead="Review website activity, consenting browser acquisition, registrations, player activity, and field Core Web Vitals."
       stickyActions={false}
       subtitle={`Rolling ${REPORT_DAYS}-day operational view`}
       title="Analytics Hub">
       {!accountState.loading && canReview && account ? (
         <FounderPlayerAnalytics
           key={account.canonicalAccountId || account.id}
+        />
+      ) : null}
+
+      {!accountState.loading && canReview && account ? (
+        <FounderAcquisitionAnalytics
+          key={`${account.canonicalAccountId || account.id}:${sessionRevision}`}
         />
       ) : null}
 
@@ -328,8 +335,8 @@ export default function AnalyticsAdminScreen() {
       )}
 
       <Section
-        description="These limits are part of the storage contract, not just dashboard copy."
-        title="Privacy guardrails">
+        description="These limits apply to the original anonymous website telemetry, separately from optional browser and player analytics."
+        title="Anonymous telemetry privacy guardrails">
         <View style={styles.privacyGrid}>
           <Surface style={styles.privacyCard}>
             <Badge tone="green">Stored</Badge>

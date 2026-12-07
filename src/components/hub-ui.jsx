@@ -14,6 +14,7 @@ import { getNextFutureTournament, getPublicTournamentCatalog } from '../lib/tour
 import { getCheckInPath, getTournamentPath, getUpcomingTournaments } from '../lib/siteData.js';
 import { ensureSitePerformanceTracking, trackSiteEvent } from '../lib/siteObservability.js';
 import { useHydrated } from '../lib/useHydrated.js';
+import AcquisitionPreferences from './AcquisitionPreferences.jsx';
 
 const PLAYER_ACCOUNT_CHANGED_EVENT = 'one-v-one-tournaments-player-account-changed';
 
@@ -1075,6 +1076,11 @@ export function HubScreen({
             ) : null}
 
             {children}
+
+            <AcquisitionPreferences
+              isHydrated={isHydrated}
+              pathname={pathname}
+            />
 
             {footerNote ? (
               <Surface style={styles.footerSurface}>
