@@ -113,7 +113,9 @@ const invalidClaims = [
   ['incorrect reusable workflow', { job_workflow_ref: 'other' }],
   ['pull request trigger', { event_name: 'pull_request' }],
   ['push trigger', { event_name: 'push' }],
-  ['schedule not enabled', { event_name: 'schedule' }],
+  ['workflow run trigger', { event_name: 'workflow_run' }],
+  ['pull request target trigger', { event_name: 'pull_request_target' }],
+  ['repository dispatch trigger', { event_name: 'repository_dispatch' }],
   ['expired token', { exp: NOW }],
   ['future issue time', { iat: NOW + 60 }],
   ['future validity', { nbf: NOW + 60 }],
@@ -249,4 +251,38 @@ test('key-service failure is closed and throttled', async () => {
   await assert.rejects(load());
 
   assert.equal(calls, 1);
+});
+
+
+test('accepts scheduled reporting from the trusted workflow', async () => {
+  const result = await verifyGoogleReportingIdentity(
+    token({ event_name: 'schedule' }),
+    options
+  );
+
+  assert.equal(result.runNumber, 5);
+});
+
+test('rejects scheduled reporting from another branch', async () => {
+  await assert.rejects(
+    verifyGoogleReportingIdentity(
+      token({
+        event_name: 'schedule',
+        ref: 'refs/heads/dev',
+      }),
+      options
+    )
+  );
+});
+
+test('rejects scheduled reporting from another workflow', async () => {
+  await assert.rejects(
+    verifyGoogleReportingIdentity(
+      token({
+        event_name: 'schedule',
+        workflow_ref: 'untrusted-workflow',
+      }),
+      options
+    )
+  );
 });

@@ -1,6 +1,8 @@
 name: Google Reporting Acceptance
 
 on:
+  schedule:
+    - cron: '0 11 * * *'
   workflow_dispatch:
     inputs:
       upload_snapshot:
@@ -17,7 +19,11 @@ concurrency:
 
 jobs:
   reporting-acceptance:
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'schedule' &&
+      vars.GOOGLE_REPORTING_SCHEDULE_ENABLED == '1'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -28,7 +34,7 @@ jobs:
       - name: Verify six Google reporting properties
         shell: bash
         env:
-          REPORTING_UPLOAD: ${{ inputs.upload_snapshot }}
+          REPORTING_UPLOAD: ${{ github.event_name == 'schedule' || inputs.upload_snapshot }}
         run: |
           python3 <<'PY'
           import os
