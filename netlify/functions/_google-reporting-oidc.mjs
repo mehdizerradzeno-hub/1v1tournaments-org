@@ -27,7 +27,6 @@ const REQUIRED_CLAIMS = Object.freeze({
   repository_owner_id: '291412091',
   ref: 'refs/heads/main',
   workflow_ref: WORKFLOW,
-  event_name: 'workflow_dispatch',
 });
 
 function reject() {
@@ -185,6 +184,12 @@ export async function verifyGoogleReportingIdentity(
   )) {
     if (claims[key] !== expected) reject();
   }
+
+  if (
+    !['workflow_dispatch', 'schedule'].includes(
+      claims.event_name
+    )
+  ) reject();
 
   if (
     claims.job_workflow_ref !== undefined &&
