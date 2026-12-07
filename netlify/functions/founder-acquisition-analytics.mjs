@@ -144,7 +144,9 @@ export function createFounderAcquisitionHandler({
         acquisitionEnabled(environment);
 
       const summary = await readReport({
-        store: getStore(ACQUISITION_STORE_NAME),
+        store: getStore(ACQUISITION_STORE_NAME, {
+          consistency: 'strong',
+        }),
         days,
         now: clock(),
       });

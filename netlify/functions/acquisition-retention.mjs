@@ -40,7 +40,9 @@ export function createAcquisitionRetentionHandler({
     async function execute(name, operation) {
       try {
         const result = await operation({
-          store: getStore(name),
+          store: getStore(name, {
+            consistency: 'strong',
+          }),
           now,
         });
 

@@ -40,10 +40,19 @@ export function getStoreWithFallback(name, options = {}) {
     // Netlify's connected runtime context includes the uncached edge URL that
     // strong-consistency reads require. Prefer it even when credential env
     // variables are also present.
-    return createStore(name);
+    return options.consistency === 'strong'
+      ? createStore({ name, consistency: 'strong' })
+      : createStore(name);
   } catch (error) {
     if (siteID && token) {
-      return createStore({ name, siteID, token });
+      return createStore({
+        name,
+        siteID,
+        token,
+        ...(options.consistency === 'strong'
+          ? { consistency: 'strong' }
+          : {}),
+      });
     }
 
     throw error;
