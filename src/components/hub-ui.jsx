@@ -15,6 +15,7 @@ import { getCheckInPath, getTournamentPath, getUpcomingTournaments } from '../li
 import { ensureSitePerformanceTracking, trackSiteEvent } from '../lib/siteObservability.js';
 import { useHydrated } from '../lib/useHydrated.js';
 import AcquisitionPreferences from './AcquisitionPreferences.jsx';
+import GoogleAnalyticsPreferences from './GoogleAnalyticsPreferences.jsx';
 
 const PLAYER_ACCOUNT_CHANGED_EVENT = 'one-v-one-tournaments-player-account-changed';
 
@@ -1081,6 +1082,7 @@ export function HubScreen({
               isHydrated={isHydrated}
               pathname={pathname}
             />
+            <GoogleAnalyticsPreferences isHydrated={isHydrated} />
 
             {footerNote ? (
               <Surface style={styles.footerSurface}>

@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import '../src/styles/publicCards.css';
 
 import { theme } from '../src/lib/theme.js';
+import GoogleAnalyticsLifecycle from '../src/components/GoogleAnalyticsLifecycle.jsx';
 
 export default function RootLayout() {
   return (
@@ -55,6 +56,7 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: theme.colors.background },
         }}
       />
+      <GoogleAnalyticsLifecycle />
       <StatusBar style="light" />
     </>
   );
