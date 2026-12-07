@@ -2,6 +2,12 @@ name: Google Reporting Acceptance
 
 on:
   workflow_dispatch:
+    inputs:
+      upload_snapshot:
+        description: Upload validated report to private storage
+        required: true
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -21,12 +27,13 @@ jobs:
     steps:
       - name: Verify six Google reporting properties
         shell: bash
+        env:
+          REPORTING_UPLOAD: ${{ inputs.upload_snapshot }}
         run: |
           python3 <<'PY'
           import os
           import json
-          from datetime import datetime, timedelta
-          from zoneinfo import ZoneInfo
+          from datetime import datetime, timedelta, timezone
           from urllib.parse import urlencode, quote
           from urllib.request import (
               Request, build_opener, HTTPRedirectHandler
@@ -140,79 +147,368 @@ jobs:
               print(f"HOLD: {stage} failed")
               raise SystemExit(1)
 
-          sites = [
-              ("Spades", "567366874", "1v1spades.com"),
-              ("Euchre", "567441718", "1v1euchre.com"),
-              ("Tournaments", "567669308", "1v1tournaments.org")
+          # BEGIN SNAPSHOT COLLECTOR
+
+          SITES = [
+              ("spades", "567366874", "1v1spades.com"),
+              ("euchre", "567441718", "1v1euchre.com"),
+              ("tournaments", "567669308", "1v1tournaments.org")
           ]
 
-          passed = 0
+          GA_METRICS = [
+              "activeUsers",
+              "newUsers",
+              "sessions",
+              "screenPageViews"
+          ]
 
-          for name, property_id, domain in sites:
-              try:
-                  request(
-                      "https://analyticsdata.googleapis.com/v1beta/"
-                      f"properties/{property_id}:runReport",
-                      token,
-                      {
-                          "dateRanges": [{
-                              "startDate": "7daysAgo",
-                              "endDate": "today"
-                          }],
-                          "metrics": [
-                              {"name": "activeUsers"},
-                              {"name": "sessions"},
-                              {"name": "screenPageViews"}
-                          ]
-                      }
+          OUTPUT_METRICS = [
+              "activeUsers",
+              "newUsers",
+              "sessions",
+              "views"
+          ]
+
+          def period(today):
+              end = today - timedelta(days=3)
+              start = end - timedelta(days=29)
+
+              return {
+                  "startDate": str(start),
+                  "endDate": str(end)
+              }
+
+          def ga_values(row):
+              values = row["metricValues"]
+
+              if len(values) != len(GA_METRICS):
+                  raise ValueError("Invalid metric inventory")
+
+              result = {}
+
+              for name, value in zip(OUTPUT_METRICS, values):
+                  raw = value["value"]
+
+                  if not isinstance(raw, str) or not raw.isdigit():
+                      raise ValueError("Invalid metric")
+
+                  result[name] = int(raw)
+
+              return result
+
+          def ga_limited(response):
+              metadata = response.get("metadata", {})
+
+              return bool(
+                  metadata.get("subjectToThresholding")
+                  or metadata.get("dataLossFromOtherRow")
+                  or metadata.get("samplingMetadatas")
+                  or metadata.get("schemaRestrictionResponse", {})
+                      .get("activeMetricRestrictions")
+              )
+
+          def ga_rows(response, maximum):
+              rows = response.get("rows", [])
+
+              if (
+                  not isinstance(rows, list)
+                  or len(rows) > maximum
+                  or response.get("rowCount", len(rows)) != len(rows)
+              ):
+                  raise ValueError("Invalid report inventory")
+
+              if rows:
+                  headers = [
+                      item["name"]
+                      for item in response["metricHeaders"]
+                  ]
+
+                  if headers != GA_METRICS:
+                      raise ValueError("Unexpected report metrics")
+
+              return rows
+
+          def collect_ga4(property_id, token, dates):
+              url = (
+                  "https://analyticsdata.googleapis.com/v1beta/"
+                  f"properties/{property_id}:runReport"
+              )
+
+              base = {
+                  "dateRanges": [dates],
+                  "metrics": [
+                      {"name": name}
+                      for name in GA_METRICS
+                  ]
+              }
+
+              totals_report = request(
+                  url, token,
+                  {
+                      **base,
+                      "limit": "2"
+                  }
+              )
+
+              daily_report = request(
+                  url, token,
+                  {
+                      **base,
+                      "dimensions": [{"name": "date"}],
+                      "limit": "31"
+                  }
+              )
+
+              timezone = totals_report.get(
+                  "metadata", {}
+              ).get("timeZone")
+
+              daily_timezone = daily_report.get(
+                  "metadata", {}
+              ).get("timeZone")
+
+              if (
+                  not isinstance(timezone, str)
+                  or not timezone
+                  or timezone != daily_timezone
+              ):
+                  raise ValueError("Missing report timezone")
+
+              totals = ga_rows(totals_report, 1)
+              daily = ga_rows(daily_report, 30)
+
+              output = []
+
+              for row in daily:
+                  values = row["dimensionValues"]
+
+                  if len(values) != 1:
+                      raise ValueError("Unexpected daily dimension")
+
+                  date = datetime.strptime(
+                      values[0]["value"], "%Y%m%d"
+                  ).date().isoformat()
+
+                  output.append({
+                      "date": date,
+                      **ga_values(row)
+                  })
+
+              return {
+                  "timezone": timezone,
+
+                  "limited": (
+                      ga_limited(totals_report)
+                      or ga_limited(daily_report)
+                  ),
+
+                  "totals": ga_values(totals[0])
+                      if totals else None,
+
+                  "daily": sorted(
+                      output, key=lambda row: row["date"]
                   )
+              }
 
-                  print(f"PASS: {name} GA4")
-                  passed += 1
+          def search_values(row):
+              return {
+                  name: row[name]
+                  for name in [
+                      "clicks",
+                      "impressions",
+                      "ctr",
+                      "position"
+                  ]
+              }
 
-              except HTTPError as error:
-                  print(f"HOLD: {name} GA4 HTTP {error.code}")
+          def search_rows(response, maximum):
+              rows = response.get("rows", [])
 
-              except Exception:
-                  print(f"HOLD: {name} GA4 request failed")
+              if (
+                  not isinstance(rows, list)
+                  or len(rows) > maximum
+              ):
+                  raise ValueError("Invalid search inventory")
 
-          today = datetime.now(
-              ZoneInfo("America/Los_Angeles")
-          ).date()
+              return rows
 
-          for name, property_id, domain in sites:
-              try:
-                  site = quote("sc-domain:" + domain, safe="")
+          def collect_search(domain, token, dates):
+              site = quote("sc-domain:" + domain, safe="")
 
+              url = (
+                  "https://www.googleapis.com/webmasters/v3/sites/"
+                  + site + "/searchAnalytics/query"
+              )
+
+              base = {
+                  **dates,
+                  "type": "web",
+                  "dataState": "final",
+                  "aggregationType": "byProperty"
+              }
+
+              totals = search_rows(
                   request(
-                      "https://www.googleapis.com/webmasters/v3/sites/"
-                      + site + "/searchAnalytics/query",
-                      token,
+                      url, token,
+                      {**base, "rowLimit": 2}
+                  ),
+                  1
+              )
+
+              daily = search_rows(
+                  request(
+                      url, token,
                       {
-                          "startDate": str(today - timedelta(days=30)),
-                          "endDate": str(today - timedelta(days=3)),
-                          "type": "web",
-                          "dataState": "final",
-                          "rowLimit": 1
+                          **base,
+                          "dimensions": ["date"],
+                          "rowLimit": 31
                       }
+                  ),
+                  30
+              )
+
+              output = []
+
+              for row in daily:
+                  keys = row["keys"]
+
+                  if len(keys) != 1:
+                      raise ValueError("Unexpected search dimension")
+
+                  output.append({
+                      "date": keys[0],
+                      **search_values(row)
+                  })
+
+              return {
+                  "totals": search_values(totals[0])
+                      if totals else None,
+
+                  "daily": sorted(
+                      output, key=lambda row: row["date"]
                   )
+              }
 
-                  print(f"PASS: {name} Search Console")
-                  passed += 1
+          def collect_snapshot(token, today):
+              dates = period(today)
 
-              except HTTPError as error:
-                  print(f"HOLD: {name} Search Console HTTP {error.code}")
+              snapshot = {
+                  "version": 1,
+                  **dates,
+                  "sites": {}
+              }
 
-              except Exception:
-                  print(f"HOLD: {name} Search Console request failed")
+              for name, property_id, domain in SITES:
+                  try:
+                      ga4 = collect_ga4(
+                          property_id, token, dates
+                      )
 
-          del token
+                      print(f"PASS: {name} GA4 reports")
 
-          print(f"REPORTING ACCEPTANCE: {passed}/6")
-          print("No report values or credentials published")
+                  except HTTPError as error:
+                      print(
+                          f"HOLD: {name} GA4 HTTP {error.code}"
+                      )
+                      raise SystemExit(1)
 
-          if passed != 6:
-              raise SystemExit(1)
+                  except Exception:
+                      print(f"HOLD: {name} GA4 validation")
+                      raise SystemExit(1)
 
-          print("PHASE 200.8: KEYLESS AUTHENTICATION PASS")
+                  try:
+                      search = collect_search(
+                          domain, token, dates
+                      )
+
+                      print(f"PASS: {name} Search Console reports")
+
+                  except HTTPError as error:
+                      print(
+                          f"HOLD: {name} Search HTTP {error.code}"
+                      )
+                      raise SystemExit(1)
+
+                  except Exception:
+                      print(f"HOLD: {name} Search validation")
+                      raise SystemExit(1)
+
+                  snapshot["sites"][name] = {
+                      "ga4": ga4,
+                      "search": search
+                  }
+
+              return snapshot
+
+          def upload_snapshot(snapshot):
+              audience = (
+                  "https://1v1tournaments.org/"
+                  "google-reporting-upload/v1"
+              )
+
+              endpoint = (
+                  "https://1v1tournaments.org/"
+                  ".netlify/functions/google-reporting-ingest"
+              )
+
+              url = os.environ[
+                  "ACTIONS_ID_TOKEN_REQUEST_URL"
+              ]
+
+              separator = "&" if "?" in url else "?"
+
+              url += separator + urlencode({
+                  "audience": audience
+              })
+
+              upload_token = request(
+                  url,
+                  os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
+              )["value"]
+
+              result = request(
+                  endpoint,
+                  upload_token,
+                  snapshot
+              )
+
+              del upload_token
+
+              if result != {
+                  "ok": True,
+                  "status": "accepted"
+              }:
+                  raise ValueError("Upload not accepted")
+
+              print("PASS: Private snapshot upload accepted")
+
+          if __name__ == "__main__":
+              snapshot = collect_snapshot(
+                  token, datetime.now(timezone.utc).date()
+              )
+
+              del token
+
+              print("REPORT COLLECTION: 6/6 properties")
+              print("REPORT COLLECTION: 12/12 requests")
+
+              if os.environ.get("REPORTING_UPLOAD") == "true":
+                  try:
+                      upload_snapshot(snapshot)
+
+                  except HTTPError as error:
+                      print(f"HOLD: Upload HTTP {error.code}")
+                      raise SystemExit(1)
+
+                  except Exception:
+                      print("HOLD: Private upload failed")
+                      raise SystemExit(1)
+
+              else:
+                  print("PASS: Collection-only mode; no upload")
+
+              del snapshot
+
+              print("No reporting values or credentials published")
+              print("PHASE 200.10: REPORT COLLECTION PASS")
           PY

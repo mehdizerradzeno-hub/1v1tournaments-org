@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import FounderPlayerAnalytics from '../components/FounderPlayerAnalytics.jsx';
 import FounderAcquisitionAnalytics from '../components/FounderAcquisitionAnalytics.jsx';
+import FounderGoogleReporting from '../components/FounderGoogleReporting.jsx';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
@@ -235,6 +236,12 @@ export default function AnalyticsAdminScreen() {
 
       {!accountState.loading && canReview && account ? (
         <FounderAcquisitionAnalytics
+          key={`${account.canonicalAccountId || account.id}:${sessionRevision}`}
+        />
+      ) : null}
+
+      {!accountState.loading && canReview && account ? (
+        <FounderGoogleReporting
           key={`${account.canonicalAccountId || account.id}:${sessionRevision}`}
         />
       ) : null}
