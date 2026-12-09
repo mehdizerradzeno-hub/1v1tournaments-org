@@ -1,3 +1,5 @@
+import { emailVerificationForAccount } from './_email-verification.mjs';
+
 
 const MAX_ACCOUNTS_PER_REPORT = 5000;
 const READ_BATCH_SIZE = 8;
@@ -21,7 +23,7 @@ function easternDate(value) {
 function configuredIds(value) {
   return new Set(
     String(value || '')
-      .split(',')
+      .split(/[\s,]+/)
       .map(id => id.trim())
       .filter(Boolean)
   );
@@ -51,6 +53,9 @@ export async function readPlayerRegistrationAnalytics({
   }
 
   const excluded = new Set([
+    ...configuredIds(
+      environment.FIRST_PARTY_ANALYTICS_FOUNDER_ACCOUNT_IDS
+    ),
     ...configuredIds(
       environment.FIRST_PARTY_ANALYTICS_DEVELOPER_ACCOUNT_IDS
     ),
@@ -93,7 +98,9 @@ export async function readPlayerRegistrationAnalytics({
       canonical,
       deleted,
       internal: excluded.has(id) || excluded.has(canonical),
-      verified: account.emailVerified !== false,
+      verificationStatuses: new Set([
+        emailVerificationForAccount(account).status
+      ]),
       createdAt:
         Number.isFinite(createdAt) &&
         createdAt <= now.getTime()
@@ -144,7 +151,9 @@ export async function readPlayerRegistrationAnalytics({
 
         previous.deleted ||= record.deleted;
         previous.internal ||= record.internal;
-        previous.verified ||= record.verified;
+        for (const status of record.verificationStatuses) {
+          previous.verificationStatuses.add(status);
+        }
 
         if (
           record.createdAt !== null &&
@@ -166,23 +175,43 @@ export async function readPlayerRegistrationAnalytics({
   );
 
   let currentRegisteredAccounts = 0;
-  let currentOrganicAccounts = 0;
-  let verifiedOrganicAccounts = 0;
-  let unknownOrganicRegistrationDates = 0;
+  let currentAccountsOutsideKnownInternalLists = 0;
+  let currentKnownInternalAccounts = 0;
+  let provenVerifiedAccounts = 0;
+  let legacyUnknownVerificationAccounts = 0;
+  let verificationRequiredAccounts = 0;
+  let unresolvedVerificationAccounts = 0;
+  let recentlyRegisteredProvenVerifiedAccounts = 0;
+  let unknownRegistrationDatesOutsideKnownInternalLists = 0;
 
   for (const account of accounts.values()) {
     if (account.deleted) continue;
 
     currentRegisteredAccounts++;
 
-    if (account.internal) continue;
+    if (account.internal) {
+      currentKnownInternalAccounts++;
+      continue;
+    }
 
-    currentOrganicAccounts++;
+    currentAccountsOutsideKnownInternalLists++;
 
-    if (account.verified) verifiedOrganicAccounts++;
+    const status = account.verificationStatuses.size === 1
+      ? [...account.verificationStatuses][0]
+      : 'unresolved';
+
+    if (status === 'verified') {
+      provenVerifiedAccounts++;
+    } else if (status === 'legacy_unknown') {
+      legacyUnknownVerificationAccounts++;
+    } else if (status === 'required') {
+      verificationRequiredAccounts++;
+    } else {
+      unresolvedVerificationAccounts++;
+    }
 
     if (account.createdAt === null) {
-      unknownOrganicRegistrationDates++;
+      unknownRegistrationDatesOutsideKnownInternalLists++;
       continue;
     }
 
@@ -192,20 +221,30 @@ export async function readPlayerRegistrationAnalytics({
 
     if (daily.has(date)) {
       daily.set(date, daily.get(date) + 1);
+
+      if (status === 'verified') {
+        recentlyRegisteredProvenVerifiedAccounts++;
+      }
     }
   }
 
   return {
-    version: 1,
+    version: 2,
     source: 'current-hub-account-inventory',
     timezone: 'America/New_York',
     asOf: now.toISOString(),
     currentRegisteredAccounts,
-    currentOrganicAccounts,
-    verifiedOrganicAccounts,
-    unknownOrganicRegistrationDates,
-    organicRegistrationsToday: daily.get(today),
-    organicRegistrations30d:
+    currentAccountsOutsideKnownInternalLists,
+    currentKnownInternalAccounts,
+    provenVerifiedAccounts,
+    legacyUnknownVerificationAccounts,
+    verificationRequiredAccounts,
+    unresolvedVerificationAccounts,
+    recentlyRegisteredProvenVerifiedAccounts,
+    confirmedOrganicAccounts: null,
+    unknownRegistrationDatesOutsideKnownInternalLists,
+    registrationsOutsideKnownInternalListsToday: daily.get(today),
+    registrationsOutsideKnownInternalLists30d:
       [...daily.values()].reduce((a, b) => a + b, 0),
     dailyRegistrations: [...daily].map(
       ([date, registrations]) => ({ date, registrations })
