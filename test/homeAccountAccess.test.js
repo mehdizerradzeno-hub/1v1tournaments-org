@@ -61,8 +61,15 @@ test('tournament account routes accept only the intended local check-in return p
   assert.equal(resolveTournamentAccountDestination('//attacker.example'), '/');
 });
 
-test('mobile header remains compact and exposes only one Sign Out action', () => {
+test('mobile header remains compact and account switching uses the configured action label', () => {
   assert.match(hubSource, /const hasHydratedViewport = isHydrated && width > 0;/);
   assert.match(hubSource, /showTinyHeader = hasHydratedViewport && width < 520/);
-  assert.equal(sharedAccountScreenSource.match(/'Sign Out'/g)?.length, 1);
+  // A default label and a mode-specific override are not separate buttons.
+  assert.match(sharedAccountScreenSource, /switchAccountActionLabel = 'Sign Out'/);
+  assert.match(sharedAccountScreenSource, /switchAccountActionLabel=\{initialMode === 'manage' \? 'Use another account' : 'Sign Out'\}/);
+  const switchButtons = [...sharedAccountScreenSource.matchAll(/<ActionButton\b(?:(?!<ActionButton\b|<\/ActionButton>)[\s\S])*?<\/ActionButton>/g)]
+    .filter(([button]) => /\bswitchAccountActionLabel\b/.test(button));
+  assert.equal(switchButtons.length, 1);
+  assert.match(switchButtons[0][0], /onPress\s*=\s*\{[^}]*signOut/i);
+  assert.match(sharedAccountScreenSource, /logoutPlayerAccount/);
 });

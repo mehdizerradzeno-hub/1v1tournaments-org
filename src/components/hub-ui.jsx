@@ -800,6 +800,8 @@ export function HubScreen({
   const showStickyActionCopy = hasHydratedViewport && width >= 430;
   const compactHero = heroVariant === 'compact';
   useEffect(() => {
+    // Clear previously granted access before revalidating the current session.
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional fail-closed authorization reset
     setFounderAccess(null);
 
     if (!isHydrated || resolvedPlayerAccountLoading || !founderAccountId) {

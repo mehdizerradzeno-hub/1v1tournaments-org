@@ -16,13 +16,35 @@ import {
 } from '../components/hub-ui.jsx';
 import { fetchPlayerAccount, fetchSiteAnalytics } from '../lib/tournamentHostingClient.js';
 import { theme } from '../lib/theme.js';
+import AnalyticsFilterBar from '../components/AnalyticsFilterBar.jsx';
+import AnalyticsDailyChart from '../components/AnalyticsDailyChart.jsx';
 
 const REPORT_DAYS = 30;
+
+const ANALYTICS_TABS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'players', label: 'Players' },
+  { id: 'traffic', label: 'Traffic' },
+  { id: 'google', label: 'Google' },
+  { id: 'health', label: 'Health' },
+];
+
+function AnalyticsPanel({ active, children }) {
+  return (
+    <View style={{
+      display: active ? 'flex' : 'none',
+      gap: 16,
+    }}>
+      {children}
+    </View>
+  );
+}
 const ACCOUNT_CHANGED_EVENT =
   'one-v-one-tournaments-player-account-changed';
 
 function formatVitalValue(metric, value) {
-  if (!Number.isFinite(Number(value))) return 'Not yet provided';
+  if (typeof value !== 'number' ||
+      !Number.isFinite(value)) return 'Not yet provided';
   if (metric === 'CLS') return Number(value).toFixed(3);
   return `${Math.round(Number(value))} ms`;
 }
@@ -55,10 +77,20 @@ function MetricCard({ vital }) {
       <Text style={styles.metricValue}>{formatVitalValue(vital.metric, vital.average)}</Text>
       <Text style={styles.metricLabel}>Average</Text>
       <View style={styles.metricFooter}>
-        <Text style={styles.goodText}>{goodRate(vital)}% good</Text>
-        <Text style={styles.mutedText}>
-          {vital.ratings?.['needs-improvement'] || 0} improve • {vital.ratings?.poor || 0} poor
-        </Text>
+        {vital.samples > 0 ? (
+          <>
+            <Text style={styles.goodText}>
+              {goodRate(vital)}% good
+            </Text>
+            <Text style={styles.mutedText}>
+              {vital.ratings?.['needs-improvement'] || 0} improve • {vital.ratings?.poor || 0} poor
+            </Text>
+          </>
+        ) : (
+          <Text style={styles.mutedText}>
+            No samples yet
+          </Text>
+        )}
       </View>
     </Surface>
   );
@@ -77,6 +109,14 @@ function DataRow({ label, value, meta }) {
 }
 
 export default function AnalyticsAdminScreen() {
+  const [tab, setTab] = useState('overview');
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const [acquisitionDays, setAcquisitionDays] = useState(30);
+  const [googleSite, setGoogleSite] = useState('spades');
+  const showTelemetry = [
+    'overview', 'traffic', 'health'
+  ].includes(tab);
+
   const [accountState, setAccountState] = useState({ loading: true, account: null, error: '' });
   const [reportState, setReportState] = useState({ loading: false, report: null, error: '' });
   const [sessionRevision, setSessionRevision] = useState(0);
@@ -84,6 +124,13 @@ export default function AnalyticsAdminScreen() {
   const account = accountState.account;
   const canReview = accountState.founderAuthorized === true;
   const summary = reportState.report?.summary || null;
+
+  function refreshAllReports() {
+    if (!canReview || accountState.loading || !account) return;
+
+    setRefreshRevision(value => value + 1);
+    void loadReport();
+  }
 
   async function loadReport() {
     if (!canReview) return;
@@ -219,32 +266,70 @@ export default function AnalyticsAdminScreen() {
     <HubScreen
       actions={[
         { label: 'Tournament admin', href: '/admin', variant: 'secondary' },
-        ...(canReview ? [{ label: reportState.loading ? 'Refreshing...' : 'Refresh report', onPress: loadReport }] : []),
+        ...(canReview && !accountState.loading && account
+          ? [{
+              label: 'Refresh all reports',
+              onPress: refreshAllReports,
+            }]
+          : []),
       ]}
       eyebrow="Founder workspace"
       footerNote="Website telemetry, optional browser acquisition, and player analytics are separate measurement systems with distinct privacy and retention controls."
       heroVariant="compact"
-      lead="Review website activity, consenting browser acquisition, registrations, player activity, and field Core Web Vitals."
+      lead="Player growth, traffic, search and platform health."
       stickyActions={false}
-      subtitle={`Rolling ${REPORT_DAYS}-day operational view`}
+      subtitle="Private business and platform reporting"
       title="Analytics Hub">
+
       {!accountState.loading && canReview && account ? (
-        <FounderPlayerAnalytics
+        <Surface style={[
+          styles.tabCard,
+          { padding: 12, marginBottom: 12 },
+        ]}>
+          <View style={[
+            styles.tabNavigation,
+            { width: '100%', minWidth: 0 },
+          ]}>
+            <AnalyticsFilterBar
+              options={ANALYTICS_TABS.map(option => ({
+                value: option.id,
+                label: option.label,
+              }))}
+              selected={tab}
+              onSelect={setTab}
+            />
+          </View>
+        </Surface>
+      ) : null}
+
+      <AnalyticsPanel key={'players:' + refreshRevision} active={!accountState.loading && canReview && account && (tab === 'overview' || tab === 'players')}>
+        {!accountState.loading && canReview && account ? (
+          <FounderPlayerAnalytics
           key={account.canonicalAccountId || account.id}
-        />
-      ) : null}
+          compact={tab === 'overview'}
+          />
+        ) : null}
+      </AnalyticsPanel>
 
-      {!accountState.loading && canReview && account ? (
-        <FounderAcquisitionAnalytics
-          key={`${account.canonicalAccountId || account.id}:${sessionRevision}`}
-        />
-      ) : null}
+      <AnalyticsPanel key={'acquisition:' + refreshRevision + ':' + acquisitionDays} active={!accountState.loading && canReview && account && (tab === 'traffic')}>
+        {!accountState.loading && canReview && account ? (
+          <FounderAcquisitionAnalytics
+            key={`${account.canonicalAccountId || account.id}:${sessionRevision}`}
+            days={acquisitionDays}
+            setDays={setAcquisitionDays}
+          />
+        ) : null}
+      </AnalyticsPanel>
 
-      {!accountState.loading && canReview && account ? (
-        <FounderGoogleReporting
-          key={`${account.canonicalAccountId || account.id}:${sessionRevision}`}
-        />
-      ) : null}
+      <AnalyticsPanel key={'google:' + refreshRevision} active={!accountState.loading && canReview && account && (tab === 'google')}>
+        {!accountState.loading && canReview && account ? (
+          <FounderGoogleReporting
+            key={`${account.canonicalAccountId || account.id}:${sessionRevision}`}
+            site={googleSite}
+            setSite={setGoogleSite}
+          />
+        ) : null}
+      </AnalyticsPanel>
 
       {accountState.loading ? (
         <EmptyState body="Checking your founder authorization." title="Loading analytics access" />
@@ -254,7 +339,7 @@ export default function AnalyticsAdminScreen() {
           body={accountState.error || 'This private workspace requires an authorized founder account.'}
           title="Founder access required"
         />
-      ) : reportState.error ? (
+      ) : !showTelemetry ? null : reportState.error ? (
         <EmptyState
           action={<ActionButton onPress={loadReport}>Try again</ActionButton>}
           body={reportState.error}
@@ -270,20 +355,23 @@ export default function AnalyticsAdminScreen() {
         />
       ) : (
         <>
-          <Section
+          {(tab === 'overview' || tab === 'traffic') ? (
+<Section
             description={`${formatDate(summary.period.startDate)} through ${formatDate(summary.period.endDate)}. Counts are activity, not unique people.`}
-            title="Overview">
+            title="Website activity">
             <Surface style={styles.overviewCard}>
               <View style={styles.statGrid}>
                 <StatPill label="Page views" value={String(summary.totals.pageViews)} tone="accent" />
                 <StatPill label="Tracked clicks" value={String(summary.totals.linkClicks)} tone="blue" />
-                <StatPill label="Vital samples" value={String(summary.totals.vitalSamples)} tone="green" />
-                <StatPill label="Days with data" value={String(summary.period.daysWithData)} tone="neutral" />
+                {tab === 'traffic' ? (<StatPill label="Vital samples" value={String(summary.totals.vitalSamples)} tone="green" />) : null}
+                {tab === 'traffic' ? (<StatPill label="Days with data" value={String(summary.period.daysWithData)} tone="neutral" />) : null}
               </View>
             </Surface>
           </Section>
+) : null}
 
-          <Section
+          {tab === 'health' ? (
+<Section
             description="Real browser measurements collected when a page session ends or moves to the background."
             title="Core Web Vitals">
             {summary.vitalMetrics.length ? (
@@ -294,8 +382,10 @@ export default function AnalyticsAdminScreen() {
               <EmptyState body="Field vital samples will appear after production page sessions complete." title="No vital samples yet" />
             )}
           </Section>
+) : null}
 
-          <Section
+          {tab === 'traffic' ? (
+<Section
             description="Use this to prioritize the pages receiving the most real activity."
             title="Top routes">
             <Surface style={styles.listCard}>
@@ -304,8 +394,10 @@ export default function AnalyticsAdminScreen() {
               ))}
             </Surface>
           </Section>
+) : null}
 
-          <Section
+          {tab === 'traffic' ? (
+<Section
             description="Destinations are reduced to internal paths or external origins before storage."
             title="Navigation clicks">
             {summary.links.length ? (
@@ -323,12 +415,19 @@ export default function AnalyticsAdminScreen() {
               <EmptyState body="Navigation activity will appear after tracked links are used." title="No clicks yet" />
             )}
           </Section>
+) : null}
 
-          <Section
+          {tab === 'traffic' ? (
+<Section
             description="The latest fourteen aggregate days, newest first."
             title="Daily activity">
             <Surface style={styles.listCard}>
-              {summary.daily.slice(-14).reverse().map((day) => (
+              <AnalyticsDailyChart
+  rows={summary.daily.slice(-14)}
+  metric="pageViews"
+  label="Page views"
+>
+{summary.daily.slice(-14).reverse().map((day) => (
                 <DataRow
                   key={day.date}
                   label={formatDate(day.date)}
@@ -336,12 +435,15 @@ export default function AnalyticsAdminScreen() {
                   value={`${day.pageViews} views`}
                 />
               ))}
+</AnalyticsDailyChart>
             </Surface>
           </Section>
+) : null}
         </>
       )}
 
-      <Section
+      {canReview && tab === 'health' ? (
+<Section
         description="These limits apply to the original anonymous website telemetry, separately from optional browser and player analytics."
         title="Anonymous telemetry privacy guardrails">
         <View style={styles.privacyGrid}>
@@ -362,11 +464,21 @@ export default function AnalyticsAdminScreen() {
           </Surface>
         </View>
       </Section>
+) : null}
     </HubScreen>
   );
 }
 
 const styles = StyleSheet.create({
+  tabCard: {
+    borderColor: theme.colors.lineStrong,
+  },
+  tabNavigation: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+
   dataCopy: {
     flex: 1,
     minWidth: 180,

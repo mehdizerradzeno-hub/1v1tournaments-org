@@ -524,7 +524,11 @@ test('phase 1 signup capture and public counts stay wired through Netlify Functi
   assert.match(accountUtilsSource, /TOURNAMENT_SESSION_SECRET/);
   assert.match(accountUtilsSource, /createSignedSessionToken/);
   assert.match(accountUtilsSource, /parseSignedSessionToken/);
-  assert.doesNotMatch(accountUtilsSource, /consistency: 'strong'/);
+  // Explicit strong reads are required for authoritative account checks.
+  // Normal reads retain the default connected-runtime store.
+  assert.match(accountUtilsSource, /options\.consistency === 'strong'/);
+  assert.match(accountUtilsSource, /createStore\(\{ name, consistency: 'strong' \}\)/);
+  assert.match(accountUtilsSource, /: createStore\(name\)/);
   assert.match(hostAuthSource, /TOURNAMENT_HOST_ACCOUNT_EMAILS/);
   assert.match(hostAuthSource, /requireTournamentAdmin/);
   assert.match(adminRosterSource, /@netlify\/blobs/);
@@ -766,7 +770,11 @@ test('the private admin route stays wired to the hub editor shell', () => {
   assert.match(adminScreenSource, /Exactly 4 players/);
   assert.match(adminScreenSource, /handleCopyPlayerInstructions/);
   assert.match(adminScreenSource, /Run selected event/);
-  assert.match(adminScreenSource, /Site analytics/);
+  // Founder analytics now belongs to the shared, capability-gated header.
+  const hubNavigationSource = readFileSync(hubUiFile, 'utf8');
+  assert.match(hubNavigationSource, /founder-player-analytics\?access=1/);
+  assert.match(hubNavigationSource, /canViewFounderAnalytics\s*\?\s*\(\s*<ActionButton href="\/admin\/analytics"[\s\S]*?Analytics Hub[\s\S]*?<\/ActionButton>\s*\)\s*:\s*null/);
+  assert.doesNotMatch(adminScreenSource, /href=["']\/admin\/analytics["']/);
   assert.match(adminScreenSource, /Select an event/);
   assert.match(adminScreenSource, /Choose a game first/);
   assert.match(adminScreenSource, /New \{game\.label\} event/);
@@ -802,7 +810,7 @@ test('the private admin route stays wired to the hub editor shell', () => {
   assert.match(hostingClientSource, /credentials: 'include'/);
 });
 
-test('host analytics stays private and aggregate-only', () => {
+test('founder analytics stays private and anonymous telemetry remains aggregate-only', () => {
   assert.ok(existsSync(adminAnalyticsRouteFile));
   assert.ok(existsSync(analyticsAdminScreenFile));
   assert.ok(existsSync(siteAnalyticsFunctionFile));
@@ -815,11 +823,19 @@ test('host analytics stays private and aggregate-only', () => {
   const hostingClientSource = readFileSync(hostingClientFile, 'utf8');
 
   assert.match(routeSource, /AnalyticsAdminScreen/);
-  assert.match(screenSource, /Site performance analytics/);
-  assert.match(screenSource, /Host access required/);
+  assert.match(screenSource, /title="Analytics Hub"/);
+  assert.match(screenSource, /accountState\.founderAuthorized === true/);
+  assert.match(screenSource, /founder-player-analytics\?access=1/);
+  assert.match(screenSource, /credentials: 'include'/);
+  assert.match(screenSource, /cache: 'no-store'/);
+  assert.match(screenSource, /redirect: 'error'/);
+  assert.match(screenSource, /if \(!canReview\) return/);
+  assert.match(screenSource, /founderAuthorized = result\?\.authorized === true/);
+  assert.match(screenSource, /Founder access required/);
   assert.match(screenSource, /No personal or raw data|Personal or raw data/);
   assert.match(screenSource, /fetchSiteAnalytics/);
-  assert.match(functionSource, /requireTournamentAdmin/);
+  assert.match(functionSource, /authorizeFounderAnalytics\(/);
+  assert.doesNotMatch(functionSource, /requireTournamentAdmin/);
   assert.match(functionSource, /anonymous-daily-aggregate/);
   assert.match(functionSource, /onlyIfMatch/);
   assert.match(functionSource, /rawEventsStored: false/);

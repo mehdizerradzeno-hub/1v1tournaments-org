@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import {
   acquisitionEnabled,
 } from './_acquisition-ingestion.mjs';
