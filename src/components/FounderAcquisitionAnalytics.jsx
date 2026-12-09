@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import {
-  ActionButton,
   Section,
   StatPill,
   Surface,
 } from './hub-ui.jsx';
 
 import { theme } from '../lib/theme.js';
+import AnalyticsFilterBar from './AnalyticsFilterBar.jsx';
+import AnalyticsDailyChart from './AnalyticsDailyChart.jsx';
 
 const SOURCE_LABELS = {
   linkedin: 'LinkedIn',
@@ -33,8 +34,11 @@ function count(value) {
     : '—';
 }
 
-export default function FounderAcquisitionAnalytics() {
-  const [days, setDays] = useState(30);
+export default function FounderAcquisitionAnalytics({
+  days = 30,
+  setDays,
+}) {
+
   const [revision, setRevision] = useState(0);
 
   const [state, setState] = useState({
@@ -44,11 +48,6 @@ export default function FounderAcquisitionAnalytics() {
 
   useEffect(() => {
     const controller = new AbortController();
-
-    setState({
-      status: 'loading',
-      report: null,
-    });
 
     async function load() {
       try {
@@ -113,8 +112,13 @@ export default function FounderAcquisitionAnalytics() {
     return () => controller.abort();
   }, [days, revision]);
 
-  const refresh = () =>
+  const refresh = () => {
+    setState({
+      status: 'loading',
+      report: null,
+    });
     setRevision(value => value + 1);
+  };
 
   if (state.status === 'hidden') return null;
 
@@ -128,36 +132,27 @@ export default function FounderAcquisitionAnalytics() {
       description="Optional browser measurement and first-touch traffic attribution."
     >
       <Surface style={styles.panel}>
-        <View style={styles.heading}>
-          <View style={styles.periods}>
-            {[7, 30, 90].map(period => (
-              <ActionButton
-                key={period}
-                variant={
-                  period === days
-                    ? 'primary'
-                    : 'secondary'
-                }
-                onPress={() => {
-                  setState({
-                    status: 'loading',
-                    report: null,
-                  });
-                  setDays(period);
-                  refresh();
-                }}
-              >
-                {period} days
-              </ActionButton>
-            ))}
+        <View style={[styles.heading, { width: '100%', minWidth: 0 }]}>
+          <View style={[styles.periods, { width: '100%', minWidth: 0 }]}>
+            <AnalyticsFilterBar
+              options={[7, 30, 90].map(period => ({
+                value: period,
+                label: period + ' days',
+              }))}
+              selected={days}
+              minButtonWidth={66}
+              onSelect={period => {
+                setState({
+                  status: 'loading',
+                  report: null,
+                });
+                setDays(period);
+                refresh();
+              }}
+            />
           </View>
 
-          <ActionButton
-            variant="secondary"
-            onPress={refresh}
-          >
-            Refresh acquisition
-          </ActionButton>
+
         </View>
 
         {state.status === 'loading' ? (
@@ -243,7 +238,12 @@ export default function FounderAcquisitionAnalytics() {
               Daily unique browsers
             </Text>
 
-            {summary.daily.length ? (
+            <AnalyticsDailyChart
+  rows={summary.daily.slice(-14)}
+  metric="uniqueBrowsers"
+  label="Unique browsers"
+>
+{summary.daily.length ? (
               summary.daily.slice(-14).reverse().map(row => (
                 <View key={row.date} style={styles.row}>
                   <Text style={styles.label}>
@@ -260,6 +260,7 @@ export default function FounderAcquisitionAnalytics() {
                 No daily acquisition data recorded.
               </Text>
             )}
+</AnalyticsDailyChart>
 
             <Text style={styles.title}>
               Conversion tracking

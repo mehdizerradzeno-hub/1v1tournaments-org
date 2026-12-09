@@ -7,13 +7,14 @@ import {
 } from 'react-native';
 
 import {
-  ActionButton,
   Section,
   StatPill,
   Surface,
 } from './hub-ui.jsx';
 
 import { theme } from '../lib/theme.js';
+import AnalyticsFilterBar from './AnalyticsFilterBar.jsx';
+import AnalyticsDailyChart from './AnalyticsDailyChart.jsx';
 
 import {
   GOOGLE_SITES,
@@ -109,7 +110,12 @@ function Ga4Report({ report }) {
 
       <Heading>Daily website activity</Heading>
 
-      {report.daily.length ? (
+      <AnalyticsDailyChart
+  rows={[...report.daily].sort((a, b) => a.date.localeCompare(b.date)).slice(-14)}
+  metric="views"
+  label="Page views"
+>
+{report.daily.length ? (
         [...report.daily]
           .sort((a, b) => b.date.localeCompare(a.date))
           .slice(0, 14)
@@ -131,6 +137,7 @@ function Ga4Report({ report }) {
       ) : (
         <Note>No daily report rows returned yet.</Note>
       )}
+</AnalyticsDailyChart>
 
       <Note>
         Daily active users are not summed to calculate
@@ -194,7 +201,12 @@ function SearchReport({ report }) {
 
       <Heading>Daily organic search</Heading>
 
-      {report.daily.length ? (
+      <AnalyticsDailyChart
+  rows={[...report.daily].sort((a, b) => a.date.localeCompare(b.date)).slice(-14)}
+  metric="impressions"
+  label="Search impressions"
+>
+{report.daily.length ? (
         [...report.daily]
           .sort((a, b) => b.date.localeCompare(a.date))
           .slice(0, 14)
@@ -214,19 +226,21 @@ function SearchReport({ report }) {
       ) : (
         <Note>No daily search rows returned yet.</Note>
       )}
+</AnalyticsDailyChart>
     </>
   );
 }
 
-export default function FounderGoogleReporting() {
-  const [site, setSite] = useState('spades');
-  const [revision, setRevision] = useState(0);
+export default function FounderGoogleReporting({
+  site = 'spades',
+  setSite,
+}) {
+
+
   const [state, setState] = useState(EMPTY_STATE);
 
   useEffect(() => {
     const controller = new AbortController();
-
-    setState(EMPTY_STATE);
 
     async function load() {
       try {
@@ -276,12 +290,9 @@ export default function FounderGoogleReporting() {
     void load();
 
     return () => controller.abort();
-  }, [revision]);
+  }, []);
 
-  function refresh() {
-    setState(EMPTY_STATE);
-    setRevision(value => value + 1);
-  }
+
 
   if (state.status === 'hidden') return null;
 
@@ -294,29 +305,20 @@ export default function FounderGoogleReporting() {
       description="Private GA4 and Search Console reporting for all three platforms."
     >
       <Surface style={styles.panel}>
-        <View style={styles.controls}>
-          <View style={styles.controls}>
-            {GOOGLE_SITES.map(option => (
-              <ActionButton
-                key={option.id}
-                variant={
-                  site === option.id
-                    ? 'primary'
-                    : 'secondary'
-                }
-                onPress={() => setSite(option.id)}
-              >
-                {option.label}
-              </ActionButton>
-            ))}
+        <View style={[styles.controls, { width: '100%', minWidth: 0 }]}>
+          <View style={[styles.controls, { width: '100%', minWidth: 0 }]}>
+            <AnalyticsFilterBar
+              options={GOOGLE_SITES.map(option => ({
+                value: option.id,
+                label: option.label,
+              }))}
+              selected={site}
+              minButtonWidth={96}
+              onSelect={setSite}
+            />
           </View>
 
-          <ActionButton
-            variant="secondary"
-            onPress={refresh}
-          >
-            Reload saved report
-          </ActionButton>
+
         </View>
 
         {state.status === 'loading' ? (

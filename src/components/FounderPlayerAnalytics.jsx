@@ -10,6 +10,7 @@ import {
 } from './hub-ui.jsx';
 
 import { theme } from '../lib/theme.js';
+import AnalyticsDailyChart from './AnalyticsDailyChart.jsx';
 
 function count(value) {
   return Number.isSafeInteger(value) && value >= 0
@@ -28,7 +29,9 @@ function ActivityRow({ label, metrics }) {
   );
 }
 
-export default function FounderPlayerAnalytics() {
+export default function FounderPlayerAnalytics({
+  compact = false,
+}) {
   const [revision, setRevision] = useState(0);
 
   const [state, setState] = useState({
@@ -38,11 +41,6 @@ export default function FounderPlayerAnalytics() {
 
   useEffect(() => {
     const controller = new AbortController();
-
-    setState({
-      status: 'loading',
-      report: null,
-    });
 
     async function load() {
       try {
@@ -103,7 +101,13 @@ export default function FounderPlayerAnalytics() {
 
   }, [revision]);
 
-  const refresh = () => setRevision(value => value + 1);
+  const refresh = () => {
+    setState({
+      status: 'loading',
+      report: null,
+    });
+    setRevision(value => value + 1);
+  };
 
   // Authorization is determined by the server.
   // Ordinary tournament hosts receive no founder data.
@@ -155,17 +159,19 @@ export default function FounderPlayerAnalytics() {
 
   return (
     <Section
-      title="Founder player analytics"
+      title={compact
+        ? 'Business performance'
+        : 'Founder player analytics'}
       description="Private business reporting across 1V1 Spades and 1V1 Euchre."
     >
       <Surface style={styles.panel}>
         <View style={styles.heading}>
           <Text style={styles.title}>
-            Platform overview
+            {compact
+              ? 'Player activity and registrations'
+              : 'Platform overview'}
           </Text>
-          <ActionButton onPress={refresh}>
-            Refresh player report
-          </ActionButton>
+
         </View>
 
         <View style={styles.statGrid}>
@@ -205,6 +211,16 @@ export default function FounderPlayerAnalytics() {
             )}
             tone="green"
           />
+          {compact ? (
+            <StatPill
+              label="Organic registrations · 30 days"
+              value={count(
+                registration.organicRegistrations30d
+              )}
+              tone="accent"
+            />
+          ) : null}
+
         </View>
 
         <Text style={styles.note}>
@@ -216,12 +232,13 @@ export default function FounderPlayerAnalytics() {
         <Text style={styles.note}>{coverageMessage}</Text>
         {connected ? (
           <Text style={styles.note}>
-            Counts represent consenting authenticated human accounts. Today's window is incomplete.
+            Counts represent consenting authenticated human accounts. Today&apos;s window is incomplete.
           </Text>
         ) : null}
       </Surface>
 
-      <Surface style={styles.panel}>
+      {!compact ? (
+<Surface style={styles.panel}>
         <Text style={styles.title}>
           Activity by game
         </Text>
@@ -259,8 +276,10 @@ export default function FounderPlayerAnalytics() {
           developer and QA accounts are excluded.
         </Text>
       </Surface>
+) : null}
 
-      <Surface style={styles.panel}>
+      {!compact ? (
+<Surface style={styles.panel}>
         <Text style={styles.title}>
           Registration history
         </Text>
@@ -283,7 +302,12 @@ export default function FounderPlayerAnalytics() {
           />
         </View>
 
-        {history.slice(-30).reverse().map(day => (
+        <AnalyticsDailyChart
+  rows={history.slice(-30)}
+  metric="registrations"
+  label="Registrations"
+>
+{history.slice(-30).reverse().map(day => (
           <View key={day.date} style={styles.row}>
             <Text style={styles.game}>{day.date}</Text>
             <Text style={styles.value}>
@@ -291,6 +315,7 @@ export default function FounderPlayerAnalytics() {
             </Text>
           </View>
         ))}
+</AnalyticsDailyChart>
 
         <Text style={styles.note}>
           Registration history reflects surviving Hub accounts.
@@ -302,6 +327,7 @@ export default function FounderPlayerAnalytics() {
           }.
         </Text>
       </Surface>
+) : null}
 
       <Text style={styles.note}>
         Account-based player reporting is separate from
@@ -316,6 +342,7 @@ export default function FounderPlayerAnalytics() {
 const styles = StyleSheet.create({
   panel: {
     gap: 12,
+    marginBottom: 12,
   },
   heading: {
     flexDirection: 'row',
