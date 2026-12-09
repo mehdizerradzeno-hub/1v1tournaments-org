@@ -183,7 +183,7 @@ test('authorized endpoint returns only aggregate metrics', async () => {
 
   assert.equal(body.ok, true);
   assert.equal(body.registration.currentRegisteredAccounts, 2);
-  assert.equal(body.registration.currentOrganicAccounts, 1);
+  assert.equal(body.registration.currentAccountsOutsideKnownInternalLists, 1);
 
   assert.equal(body.playerActivity.combined, null);
   assert.equal(body.playerActivity.status, 'unavailable');

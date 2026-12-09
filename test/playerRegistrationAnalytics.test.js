@@ -50,8 +50,8 @@ test('reads every inventory page', async () => {
   );
 
   assert.equal(report.currentRegisteredAccounts, 3);
-  assert.equal(report.organicRegistrationsToday, 2);
-  assert.equal(report.organicRegistrations30d, 3);
+  assert.equal(report.registrationsOutsideKnownInternalListsToday, 2);
+  assert.equal(report.registrationsOutsideKnownInternalLists30d, 3);
 });
 
 test('canonical aliases are not double counted', async () => {
@@ -65,11 +65,11 @@ test('canonical aliases are not double counted', async () => {
   );
 
   assert.equal(report.currentRegisteredAccounts, 1);
-  assert.equal(report.organicRegistrationsToday, 0);
-  assert.equal(report.organicRegistrations30d, 1);
+  assert.equal(report.registrationsOutsideKnownInternalListsToday, 0);
+  assert.equal(report.registrationsOutsideKnownInternalLists30d, 1);
 });
 
-test('developer and QA accounts excluded from organic counts', async () => {
+test('developer and QA accounts excluded from external inventory counts', async () => {
   const report = await readPlayerRegistrationAnalytics(
     fixture({
       a: account('human', '2026-12-04T12:00:00Z'),
@@ -82,8 +82,8 @@ test('developer and QA accounts excluded from organic counts', async () => {
   );
 
   assert.equal(report.currentRegisteredAccounts, 3);
-  assert.equal(report.currentOrganicAccounts, 1);
-  assert.equal(report.organicRegistrationsToday, 1);
+  assert.equal(report.currentAccountsOutsideKnownInternalLists, 1);
+  assert.equal(report.registrationsOutsideKnownInternalListsToday, 1);
 });
 
 test('deletion markers exclude entire canonical identity', async () => {
@@ -98,7 +98,7 @@ test('deletion markers exclude entire canonical identity', async () => {
   );
 
   assert.equal(report.currentRegisteredAccounts, 1);
-  assert.equal(report.organicRegistrationsToday, 1);
+  assert.equal(report.registrationsOutsideKnownInternalListsToday, 1);
 });
 
 test('registration dates follow Eastern midnight', async () => {
@@ -109,7 +109,7 @@ test('registration dates follow Eastern midnight', async () => {
     })
   );
 
-  assert.equal(report.organicRegistrationsToday, 1);
+  assert.equal(report.registrationsOutsideKnownInternalListsToday, 1);
   assert.equal(report.dailyRegistrations.length, 30);
   assert.deepEqual(report.dailyRegistrations.at(-2), {
     date: '2026-12-03',
@@ -127,10 +127,12 @@ test('unknown creation dates are not fabricated', async () => {
     })
   );
 
-  assert.equal(report.currentOrganicAccounts, 2);
-  assert.equal(report.verifiedOrganicAccounts, 1);
-  assert.equal(report.unknownOrganicRegistrationDates, 1);
-  assert.equal(report.organicRegistrationsToday, 1);
+  assert.equal(report.currentAccountsOutsideKnownInternalLists, 2);
+  assert.equal(report.provenVerifiedAccounts, 0);
+  assert.equal(report.legacyUnknownVerificationAccounts, 1);
+  assert.equal(report.verificationRequiredAccounts, 1);
+  assert.equal(report.unknownRegistrationDatesOutsideKnownInternalLists, 1);
+  assert.equal(report.registrationsOutsideKnownInternalListsToday, 1);
 });
 
 test('report contains aggregates only', async () => {
@@ -177,4 +179,159 @@ test('storage limit prevents unbounded account reads', async () => {
     readPlayerRegistrationAnalytics(input),
     /inventory limit exceeded/
   );
+});
+
+
+test('founder and whitespace-separated internal IDs are excluded', async () => {
+  const report = await readPlayerRegistrationAnalytics(
+    fixture({
+      a: account('founder', '2026-12-04T12:00:00Z'),
+      b: account('developer', '2026-12-04T12:00:00Z'),
+      c: account('qa', '2026-12-04T12:00:00Z'),
+      d: account('external', '2026-12-04T12:00:00Z'),
+    }, [], {
+      FIRST_PARTY_ANALYTICS_FOUNDER_ACCOUNT_IDS: 'founder',
+      FIRST_PARTY_ANALYTICS_DEVELOPER_ACCOUNT_IDS: 'developer another',
+      FIRST_PARTY_ANALYTICS_QA_ACCOUNT_IDS: 'qa',
+    })
+  );
+
+  assert.equal(report.currentRegisteredAccounts, 4);
+  assert.equal(report.currentKnownInternalAccounts, 3);
+  assert.equal(report.currentAccountsOutsideKnownInternalLists, 1);
+  assert.equal(report.confirmedOrganicAccounts, null);
+  assert.equal(report.registrationsOutsideKnownInternalLists30d, 1);
+});
+
+test('legacy flags alone never establish proven verification', async () => {
+  const report = await readPlayerRegistrationAnalytics(
+    fixture({
+      a: account('legacy-true', '2026-12-04T12:00:00Z', {
+        emailVerified: true,
+      }),
+      b: account('legacy-missing', '2026-12-04T12:00:00Z'),
+      c: account('unverified', '2026-12-04T12:00:00Z', {
+        emailVerified: false,
+      }),
+    })
+  );
+
+  assert.equal(report.provenVerifiedAccounts, 0);
+  assert.equal(report.legacyUnknownVerificationAccounts, 2);
+  assert.equal(report.verificationRequiredAccounts, 1);
+  assert.equal(report.unresolvedVerificationAccounts, 0);
+  assert.equal(report.currentAccountsOutsideKnownInternalLists, 3);
+});
+
+
+test('proven email verification is counted independently of legacy flags', async () => {
+  const { emailVerificationEvidenceForAccount } =
+    await import('../netlify/functions/_email-verification.mjs');
+
+  const verified = account(
+    'verified-player',
+    '2026-12-03T12:00:00Z',
+    {
+      email: 'verified@example.invalid',
+      emailVerified: true,
+    }
+  );
+
+  verified.emailVerification =
+    emailVerificationEvidenceForAccount(
+      verified,
+      '2026-12-04T12:00:00Z'
+    );
+
+  const report = await readPlayerRegistrationAnalytics(
+    fixture({
+      a: verified,
+      b: account('legacy-player', '2026-12-03T12:00:00Z', {
+        emailVerified: true,
+      }),
+      c: account('unverified-player', '2026-12-03T12:00:00Z', {
+        emailVerified: false,
+      }),
+      d: account('founder-player', '2026-12-03T12:00:00Z'),
+    }, [], {
+      FIRST_PARTY_ANALYTICS_FOUNDER_ACCOUNT_IDS: 'founder-player',
+    })
+  );
+
+  assert.equal(report.version, 2);
+  assert.equal(report.currentRegisteredAccounts, 4);
+  assert.equal(report.currentKnownInternalAccounts, 1);
+  assert.equal(report.currentAccountsOutsideKnownInternalLists, 3);
+  assert.equal(report.provenVerifiedAccounts, 1);
+  assert.equal(report.legacyUnknownVerificationAccounts, 1);
+  assert.equal(report.verificationRequiredAccounts, 1);
+  assert.equal(report.unresolvedVerificationAccounts, 0);
+  assert.equal(report.recentlyRegisteredProvenVerifiedAccounts, 1);
+  assert.equal(report.registrationsOutsideKnownInternalLists30d, 3);
+  assert.equal(report.confirmedOrganicAccounts, null);
+});
+
+test('conflicting canonical alias verification is unresolved', async () => {
+  const { emailVerificationEvidenceForAccount } =
+    await import('../netlify/functions/_email-verification.mjs');
+
+  const verified = account(
+    'canonical-player',
+    '2026-12-03T12:00:00Z',
+    {
+      email: 'canonical@example.invalid',
+      emailVerified: true,
+    }
+  );
+
+  verified.emailVerification =
+    emailVerificationEvidenceForAccount(
+      verified,
+      '2026-12-04T12:00:00Z'
+    );
+
+  const report = await readPlayerRegistrationAnalytics(
+    fixture({
+      a: verified,
+      b: account('legacy-alias', '2026-12-03T12:00:00Z', {
+        canonicalAccountId: 'canonical-player',
+        emailVerified: false,
+      }),
+    })
+  );
+
+  assert.equal(report.currentRegisteredAccounts, 1);
+  assert.equal(report.provenVerifiedAccounts, 0);
+  assert.equal(report.unresolvedVerificationAccounts, 1);
+  assert.equal(report.recentlyRegisteredProvenVerifiedAccounts, 0);
+});
+
+test('changed email invalidates verification in registration reporting', async () => {
+  const { emailVerificationEvidenceForAccount } =
+    await import('../netlify/functions/_email-verification.mjs');
+
+  const verified = account(
+    'changed-email-player',
+    '2026-12-03T12:00:00Z',
+    {
+      email: 'original@example.invalid',
+      emailVerified: true,
+    }
+  );
+
+  verified.emailVerification =
+    emailVerificationEvidenceForAccount(
+      verified,
+      '2026-12-04T12:00:00Z'
+    );
+
+  verified.email = 'changed@example.invalid';
+
+  const report = await readPlayerRegistrationAnalytics(
+    fixture({ a: verified })
+  );
+
+  assert.equal(report.currentRegisteredAccounts, 1);
+  assert.equal(report.provenVerifiedAccounts, 0);
+  assert.equal(report.recentlyRegisteredProvenVerifiedAccounts, 0);
 });

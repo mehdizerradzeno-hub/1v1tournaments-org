@@ -198,24 +198,24 @@ export default function FounderPlayerAnalytics({
             tone="neutral"
           />
           <StatPill
-            label="Organic accounts"
+            label="Outside internal lists"
             value={count(
-              registration.currentOrganicAccounts
+              registration.currentAccountsOutsideKnownInternalLists
             )}
             tone="blue"
           />
           <StatPill
-            label="New registrations today"
+            label="Outside internal lists · today"
             value={count(
-              registration.organicRegistrationsToday
+              registration.registrationsOutsideKnownInternalListsToday
             )}
             tone="green"
           />
           {compact ? (
             <StatPill
-              label="Organic registrations · 30 days"
+              label="Outside internal lists · 30 days"
               value={count(
-                registration.organicRegistrations30d
+                registration.registrationsOutsideKnownInternalLists30d
               )}
               tone="accent"
             />
@@ -286,20 +286,50 @@ export default function FounderPlayerAnalytics({
 
         <View style={styles.statGrid}>
           <StatPill
-            label="Organic registrations · 30 days"
+            label="Outside internal lists · 30 days"
             value={count(
-              registration.organicRegistrations30d
+              registration.registrationsOutsideKnownInternalLists30d
             )}
             tone="accent"
           />
 
           <StatPill
-            label="Verified organic accounts"
+            label="Proven email verification"
             value={count(
-              registration.verifiedOrganicAccounts
+              registration.provenVerifiedAccounts
             )}
             tone="green"
           />
+
+            <StatPill
+              label="Known internal accounts"
+              value={count(registration.currentKnownInternalAccounts)}
+              tone="neutral"
+            />
+
+            <StatPill
+              label="Legacy verification unknown"
+              value={count(registration.legacyUnknownVerificationAccounts)}
+              tone="neutral"
+            />
+
+            <StatPill
+              label="Verification required"
+              value={count(registration.verificationRequiredAccounts)}
+              tone="neutral"
+            />
+
+            <StatPill
+              label="Unresolved verification"
+              value={count(registration.unresolvedVerificationAccounts)}
+              tone="neutral"
+            />
+
+            <StatPill
+              label="Recent registrations now verified"
+              value={count(registration.recentlyRegisteredProvenVerifiedAccounts)}
+              tone="green"
+            />
         </View>
 
         <AnalyticsDailyChart
@@ -318,11 +348,14 @@ export default function FounderPlayerAnalytics({
 </AnalyticsDailyChart>
 
         <Text style={styles.note}>
-          Registration history reflects surviving Hub accounts.
+          Registration history reflects surviving Hub accounts outside
+            configured internal exclusion lists. Email verification does
+            not establish organic acquisition or unique human ownership.
+            Confirmed organic acquisition is not yet established.
           Previously deleted accounts are not included.
           Unknown registration dates: {
             count(
-              registration.unknownOrganicRegistrationDates
+              registration.unknownRegistrationDatesOutsideKnownInternalLists
             )
           }.
         </Text>
