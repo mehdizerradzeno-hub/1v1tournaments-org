@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import {
   getStoreWithFallback,
 } from './_account-utils.mjs';

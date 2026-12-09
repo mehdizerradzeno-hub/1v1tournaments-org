@@ -30,13 +30,20 @@ test('tournaments and leagues have distinct existing workspace destinations', ()
   }
 });
 
-test('dashboard is navigation only, with responsive cards and no competition writes', () => {
+test('dashboard reads account state and retains responsive navigation without competition writes', () => {
   const home = source('src/screens/AdminHomeScreen.jsx');
   assert.match(home, /ADMIN_COMPETITION_WORKSPACES\.map/);
   assert.match(home, /title="Site tools"/);
   assert.match(home, /flexWrap: 'wrap'/);
   assert.match(home, /flexBasis: 420, minWidth: 0/);
-  assert.doesNotMatch(home, /fetch\(|useEffect|onPress=|tournamentHostingClient|euchreLeagueClient/);
+  // Account state is read-only and supports the shared Hub shell.
+  assert.match(home, /import \{ fetchPlayerAccount \} from '\.\.\/lib\/tournamentHostingClient\.js'/);
+  assert.equal(home.match(/\bfetchPlayerAccount\b/g)?.length, 2);
+  assert.match(home, /void fetchPlayerAccount\(\)/);
+  assert.match(home, /accountOverride=\{playerAccount\}/);
+  assert.match(home, /accountLoadingOverride=\{playerAccountLoading\}/);
+  assert.equal(home.match(/tournamentHostingClient/g)?.length, 1);
+  assert.doesNotMatch(home, /fetch\(|onPress=|euchreLeagueClient/);
   assert.match(source('src/screens/AdminScreen.jsx'), /label: 'Admin dashboard', href: '\/admin'/);
   assert.match(source('src/screens/EuchreLeaguesScreen.jsx'), /label: 'Admin dashboard', href: '\/admin'/);
   for (const file of ['CheckInScreen', 'TournamentScreen', 'EuchrePilotAdminScreen']) {
