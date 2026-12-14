@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://1v1tournaments.org</loc>
+    <loc>https://1v1tournaments.org/</loc>
   </url>
   <url>
     <loc>https://1v1tournaments.org/about</loc>
@@ -32,5 +32,11 @@
   </url>
   <url>
     <loc>https://1v1tournaments.org/sponsors</loc>
+  </url>
+  <url>
+    <loc>https://1v1tournaments.org/media-kit</loc>
+  </url>
+  <url>
+    <loc>https://1v1tournaments.org/leaderboard</loc>
   </url>
 </urlset>

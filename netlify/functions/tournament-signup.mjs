@@ -21,6 +21,7 @@ import {
 import { loadEuchrePilotPolicy } from './_euchre-pilot-utils.mjs';
 import { loadTournamentSettings, normalizeRegistrationStatus } from './_tournament-settings-utils.mjs';
 import { evaluateEuchrePilotSignupAccess } from '../../src/lib/euchrePilot.js';
+import { isCancelledTournamentSlug } from '../../src/lib/tournamentCancellation.js';
 import { siteData } from '../../src/lib/siteData.js';
 
 const MAX_FIELD_LENGTH = 500;
@@ -258,6 +259,14 @@ export async function handler(event, dependencies = {}) {
   }
 
   const tournamentSlug = cleanText(payload.tournamentSlug);
+
+  if (isCancelledTournamentSlug(tournamentSlug)) {
+    return json(410, {
+      error: 'This event was cancelled and does not accept registration or check-in.',
+      code: 'tournament_cancelled',
+    });
+  }
+
   let account;
 
   try {

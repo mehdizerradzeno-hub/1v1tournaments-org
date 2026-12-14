@@ -1,4 +1,4 @@
-import { Stack } from 'expo-router';
+import { Stack, usePathname } from 'expo-router';
 import Head from 'expo-router/head';
 import { StatusBar } from 'expo-status-bar';
 
@@ -6,6 +6,12 @@ import '../src/styles/publicCards.css';
 
 import { theme } from '../src/lib/theme.js';
 import GoogleAnalyticsLifecycle from '../src/components/GoogleAnalyticsLifecycle.jsx';
+import { robotsDirectiveForRoute } from '../src/lib/seo.js';
+
+function RouteRobotsHead() {
+  const pathname = usePathname();
+  return <Head><meta name="robots" content={robotsDirectiveForRoute(pathname)} /></Head>;
+}
 
 export default function RootLayout() {
   return (
@@ -57,6 +63,7 @@ export default function RootLayout() {
         }}
       />
       <GoogleAnalyticsLifecycle />
+      <RouteRobotsHead />
       <StatusBar style="light" />
     </>
   );

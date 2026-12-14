@@ -41,10 +41,10 @@ test('games are sorted for the lineup page and include the Gin Rummy staging int
   );
 });
 
-test('the upcoming tournament list only includes the public Spades events', () => {
+test('the upcoming tournament list excludes the cancelled historical Spades event', () => {
   assert.deepEqual(
     getUpcomingTournaments().map((tournament) => tournament.slug),
-    ['spades-summer-series'],
+    [],
   );
 });
 
