@@ -1,4 +1,4 @@
-const CLOSED_STATUSES = new Set(['archived', 'complete', 'deleted', 'expired', 'live']);
+const CLOSED_STATUSES = new Set(['archived', 'cancelled', 'complete', 'deleted', 'expired', 'live']);
 const DEFAULT_COMPETITION_MODE = 'tournament';
 
 function normalizedStatus(value, fallback = '') {
@@ -57,6 +57,9 @@ export function deriveTournamentLifecycle(tournament, bracket = null, now = new 
   if (isTournamentDeleted(tournament)) {
     status = 'deleted';
     reason = 'deleted';
+  } else if (storedStatus === 'cancelled') {
+    status = 'cancelled';
+    reason = 'cancelled';
   } else if (storedStatus === 'archived') {
     status = 'archived';
     reason = 'host-archived';
