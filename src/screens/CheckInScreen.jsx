@@ -145,7 +145,7 @@ function isSameSignup(left, right) {
   return Boolean(leftName && rightName && leftName === rightName && left.tournamentSlug === right.tournamentSlug);
 }
 
-function includeConfirmedSignup(signups = [], confirmedSignup) {
+export function includeConfirmedSignup(signups = [], confirmedSignup) {
   const rows = Array.isArray(signups) ? [...signups] : [];
 
   if (!confirmedSignup) {
@@ -338,9 +338,11 @@ function notifyPlayerAccountChanged(account) {
   }
 }
 
-export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
+export default function CheckInScreen({ slug, initialAccountMode = 'create', entry = null }) {
+  const embedded = Boolean(entry);
+  const hasAccount = Boolean(entry?.account);
   const seededTournament = getTournamentBySlug(slug);
-  const [hostedTournament, setHostedTournament] = useState(null);
+  const [hostedTournament, setHostedTournament] = useState(entry?.event || null);
   const [tournamentLookup, setTournamentLookup] = useState({ loading: true, error: '' });
   const tournament = useMemo(
     () => (hostedTournament ? { ...(seededTournament || {}), ...hostedTournament } : seededTournament),
@@ -361,9 +363,9 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
   const [submitting, setSubmitting] = useState(false);
   const [signup, setSignup] = useState(null);
   const [error, setError] = useState('');
-  const [account, setAccount] = useState(null);
+  const [account, setAccount] = useState(entry?.account || null);
   const [accountMode, setAccountMode] = useState(() => normalizeAccountMode(initialAccountMode));
-  const [accountLoading, setAccountLoading] = useState(true);
+  const [accountLoading, setAccountLoading] = useState(!hasAccount);
   const [accountSubmitting, setAccountSubmitting] = useState(false);
   const [accountMessage, setAccountMessage] = useState('');
   const [accountError, setAccountError] = useState('');
@@ -378,8 +380,8 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
   const [liveBracket, setLiveBracket] = useState(null);
   const [tournamentSettings, setTournamentSettings] = useState(null);
   const liveTournament = useMemo(
-    () => mergeTournamentSettings(tournament, tournamentSettings),
-    [tournament, tournamentSettings],
+    () => entry?.event || mergeTournamentSettings(tournament, tournamentSettings),
+    [entry?.event, tournament, tournamentSettings],
   );
 
   useEffect(() => {
@@ -400,6 +402,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
   }, [accountMode, initialAccountMode]);
 
   useEffect(() => {
+    if (embedded) return undefined;
     let active = true;
 
     async function loadTournamentRecord() {
@@ -434,9 +437,10 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
     return () => {
       active = false;
     };
-  }, [slug, seededTournament]);
+  }, [slug, seededTournament, embedded]);
 
   useEffect(() => {
+    if (hasAccount) return undefined;
     let active = true;
 
     async function loadPlayerAccount() {
@@ -474,9 +478,10 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [hasAccount]);
 
   useEffect(() => {
+    if (embedded) return undefined;
     let active = true;
 
     async function loadSignupSummary() {
@@ -539,9 +544,14 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
     return () => {
       active = false;
     };
-  }, [tournamentSlug, account?.id]);
+  }, [tournamentSlug, account?.id, embedded]);
 
   function applySignupResult(result) {
+    if (entry) {
+      if (!result.signup) throw new Error('Please refresh to confirm your spot.');
+      entry.onJoined(result);
+      return;
+    }
     setSignup(result.signup);
     setSignupSummary((current) => ({
       count: Math.max(
@@ -682,6 +692,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
 
       setAccount(nextAccount);
       notifyPlayerAccountChanged(nextAccount);
+      entry?.onAccountChange();
       setPlayerName(nextAccount?.playerName || playerName);
       setContactEmail(nextAccount?.email || contactEmail);
       setPlayerHandle(nextAccount?.playerHandle || playerHandle);
@@ -728,6 +739,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
 
       setAccount(nextAccount);
       notifyPlayerAccountChanged(nextAccount);
+      entry?.onAccountChange();
       setPlayerName(nextAccount?.playerName || '');
       setContactEmail(nextAccount?.email || contactEmail);
       setPlayerHandle(nextAccount?.playerHandle || '');
@@ -764,6 +776,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
       const nextAccount = await loadConfirmedAccount(result.account);
       setAccount(nextAccount);
       notifyPlayerAccountChanged(nextAccount);
+      entry?.onAccountChange();
       setPlayerName(nextAccount?.playerName || '');
       setPlayerHandle(nextAccount?.playerHandle || '');
       setUsername('');
@@ -787,6 +800,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
       await logoutPlayerAccount();
       setAccount(null);
       notifyPlayerAccountChanged(null);
+      entry?.onAccountChange();
       setAccountMessage('Signed out. Sign back in before joining another tournament.');
     } catch (logoutError) {
       setAccountError(logoutError instanceof Error ? logoutError.message : 'Player account could not be signed out.');
@@ -864,6 +878,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
 
       setAccount(result.account || account);
       notifyPlayerAccountChanged(result.account || account);
+      entry?.onAccountChange();
       setVerificationRequested(false);
       setVerificationCode('');
       setAccountMessage('Email verified. This account can join tournaments.');
@@ -993,6 +1008,57 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create' }) {
         { label: 'Rules', href: '/rules', variant: 'secondary' },
         { label: 'Watch', href: '/stream', variant: 'ghost' },
       ];
+
+  if (entry) {
+    const busy = submitting || accountSubmitting || verificationSubmitting || recoverySubmitting || accountLoading;
+    const reset = isLoginMode && recoveryOpen;
+    function switchMode(mode, openRecovery = false) {
+      setAccountMode(mode);
+      setRecoveryOpen(openRecovery);
+      setAccountError('');
+      setAccountMessage('');
+      setPassword('');
+      setConfirmPassword('');
+    }
+    const actions = {
+      signin: reset ? ['Reset password', 'Email reset link', handleRequestPasswordReset]
+        : isLoginMode ? ['Sign in to join', 'Sign in', handleSubmitAccount]
+        : ['Create your account', 'Create account', handleSubmitAccount],
+      username: ['Choose your username', 'Save username', handleClaimUsername],
+      verify: ['Verify your email', 'Verify email', handleVerifyEmail],
+      join: ['Reserve your spot', 'Join tournament', handleSubmitSignup],
+    };
+    const [heading, label, submit] = actions[entry.stage];
+    return <form className="pv-form" onSubmit={e => { e.preventDefault(); if (!busy) void submit(); }}>
+      <h2>{heading}</h2>
+      {entry.stage === 'signin' && <>
+        {!isLoginMode && <label>Username<input required autoComplete="username" autoCapitalize="none" value={playerHandle} onChange={e => setPlayerHandle(e.target.value)}/></label>}
+        <label>Email<input type="email" required autoComplete="email" autoCapitalize="none" value={contactEmail} onChange={e => setContactEmail(e.target.value)}/></label>
+        {!reset && <label>Password<input type="password" required autoComplete={isLoginMode ? 'current-password' : 'new-password'} value={password} onChange={e => setPassword(e.target.value)}/></label>}
+        {!isLoginMode && <>
+          <small>Use at least 8 characters with a number or symbol.</small>
+          <label>Confirm password<input type="password" required autoComplete="new-password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)}/></label>
+        </>}
+        {isLoginMode && !reset && emailRecoveryConfigured && <button className="pv-link" type="button" disabled={busy} onClick={() => switchMode('login', true)}>Forgot password?</button>}
+      </>}
+      {entry.stage === 'join' && <>
+        <p>Playing as <strong>{account.playerHandle}</strong></p>
+        <details><summary>Add a note for the host</summary><textarea aria-label="Note for the host" rows="2" value={notes} onChange={e => setNotes(e.target.value)}/></details>
+      </>}
+      {entry.stage === 'username' && <label>Username<input required autoComplete="username" autoCapitalize="none" value={username} onChange={e => setUsername(e.target.value)}/></label>}
+      {entry.stage === 'verify' && <>
+        <p>Enter the code sent to {account.email}.</p>
+        <label>Six-digit code<input required inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={verificationCode} onChange={e => setVerificationCode(e.target.value)}/></label>
+        <button type="button" className="pv-link" disabled={busy} onClick={handleRequestEmailVerification}>{verificationRequested ? 'Resend code' : 'Send verification code'}</button>
+      </>}
+      {error || accountError ? <div className="pv-hint" role="alert">{error || accountError}</div> : accountMessage && <p role="status">{accountMessage}</p>}
+      <button className="pv-primary" type="submit" disabled={busy || (entry.stage === 'join' && !registrationOpen)}>{busy ? 'Please wait…' : label}</button>
+      {entry.stage === 'signin' ? <div className="pv-swap">
+        {isLoginMode && !reset ? 'New to 1v1? ' : ''}
+        <button type="button" className="pv-link" disabled={busy} onClick={() => switchMode(isLoginMode && !reset ? 'create' : 'login')}>{isLoginMode && !reset ? 'Create account' : 'Back to sign in'}</button>
+      </div> : <button type="button" className="pv-link pv-swap" disabled={busy} onClick={handleLogoutAccount}>Sign out</button>}
+    </form>;
+  }
 
   return (
     <HubScreen

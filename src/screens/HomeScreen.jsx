@@ -19,6 +19,7 @@ import {
 } from '../lib/publicPresentationCatalog.js';
 import { usePublicGameFilter } from '../lib/usePublicGameFilter.js';
 import { useVisibleNow } from '../lib/useVisibleNow.js';
+import { PlayerDirectory } from '../components/PlayerDirectory.jsx';
 
 const SCHEDULE_REFRESH_MS = 5 * 60 * 1000;
 function usePageVisibility() {
@@ -147,7 +148,7 @@ function UpcomingSchedule({ activeGame, events, feedStatus, onRetry }) {
 }
 
 export default function HomeScreen() {
-  const [activeGame, selectGame] = usePublicGameFilter();
+  const [activeGame, selectGame] = usePublicGameFilter({ inPlace: Platform.OS === 'web' });
   const [feed, loadSchedule, pageVisible] = usePublicSchedule();
   const scheduleNow = useVisibleNow(1000);
   const games = useMemo(() => getPublicGames(), []);
@@ -163,6 +164,15 @@ export default function HomeScreen() {
     return activeGame === 'all' ? allResults : allResults.filter((result) => result.gameSlug === activeGame);
   }, [activeGame]);
   const scheduleDescription = activeGame === 'all' ? 'Find your next competition across the 1V1 platform.' : 'The next events for ' + (getPublicGamePresentation(activeGame)?.name || 'this game') + '.';
+  if (Platform.OS === 'web') {
+    const scheduled = selectedEvents.filter(event => event.status === 'live'
+      || new Date(event.date).getTime() > scheduleNow || event.slug === awaitingEvent?.slug);
+    return (
+      <HubScreen accountHref="/account" playerView publicShell showHero={false} stickyActions={false} title="1v1 Tournaments">
+        <PlayerDirectory events={scheduled} now={scheduleNow} activeGame={activeGame} selectGame={selectGame} feed={feed} reload={loadSchedule}/>
+      </HubScreen>
+    );
+  }
   return (
     <HubScreen
       accountHref="/account"

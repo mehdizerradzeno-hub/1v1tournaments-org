@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 
 import { formatDateLine } from '../lib/format.js';
 import {
-  getCheckInPath,
   getTournamentPath,
   getUpcomingTournaments,
 } from '../lib/siteData.js';
-import { downloadLinks } from '../lib/downloadLinks.js';
+import { qrArtwork, tournamentInviteUrl } from '../lib/tournamentInvite.js';
 import {
   getNextPublicTournament,
   getPublicTournamentCatalog,
@@ -67,13 +66,8 @@ function getSignupCount(signupSummary) {
   return signupSummary?.count || signupSummary?.signups?.length || 0;
 }
 
-function absoluteTournamentUrl(path) {
-  const origin = downloadLinks.tournaments || 'https://1v1tournaments.org';
-
-  return `${origin.replace(/\/$/, '')}${path}`;
-}
-
 function getQrUrl(value) {
+  if (Platform.OS === 'web') return qrArtwork(value)?.uri;
   return `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=8&data=${encodeURIComponent(value)}`;
 }
 
@@ -213,9 +207,9 @@ export default function OverlayScreen({ tournamentSlug = '', variant = 'full' })
   const registrationMeta = featuredTournament
     ? getEffectiveRegistrationStatus(featuredTournament, { hasLiveBracket: Boolean(bracket) })
     : { label: 'Coming soon', tone: 'neutral' };
-  const signupPath = featuredTournament ? getCheckInPath(featuredTournament.slug) : '/next';
   const tournamentPath = featuredTournament ? getTournamentPath(featuredTournament.slug) : '/';
-  const joinUrl = absoluteTournamentUrl('/next');
+  const joinUrl = tournamentInviteUrl(featuredSlug);
+  const qrUri = joinUrl && getQrUrl(joinUrl);
   const count = getSignupCount(signupSummary);
   const cap = getRosterCap(featuredTournament);
   const nextMatch = getNextMatch(bracket);
@@ -453,18 +447,18 @@ export default function OverlayScreen({ tournamentSlug = '', variant = 'full' })
               <Text style={styles.emptyRoster}>No signups yet</Text>
             )}
           </View>
-          <View style={styles.qrWrap}>
+          {qrUri && <View style={styles.qrWrap}>
             <Image
               accessibilityLabel="QR code for 1v1 tournament signup"
               resizeMode="contain"
-              source={{ uri: getQrUrl(joinUrl) }}
+              source={{ uri: qrUri }}
               style={styles.qr}
             />
-          </View>
+          </View>}
           <View style={styles.joinBlock}>
-            <Text style={styles.joinLabel}>Join</Text>
-            <Text numberOfLines={1} style={styles.joinText}>1v1tournaments.org/next</Text>
-            <Text numberOfLines={1} style={styles.smallLink}>{absoluteTournamentUrl(signupPath).replace(/^https?:\/\//, '')}</Text>
+            <Text style={styles.joinLabel}>{registrationMeta.value === 'open' ? 'Scan to join' : 'Scan for event'}</Text>
+            <Text numberOfLines={1} style={styles.joinText}>1v1tournaments.org</Text>
+            <Text numberOfLines={2} style={styles.smallLink}>{joinUrl ? new URL(joinUrl).pathname : tournamentPath}</Text>
           </View>
         </View>
 
@@ -714,11 +708,12 @@ const styles = StyleSheet.create({
     padding: 7,
   },
   qr: {
-    height: 96,
-    width: 96,
+    height: 160,
+    width: 160,
   },
   joinBlock: {
     minWidth: 235,
+    flexShrink: 1,
   },
   joinLabel: {
     color: theme.colors.muted,

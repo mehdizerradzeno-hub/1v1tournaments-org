@@ -17,6 +17,7 @@ import {
 } from "../components/hub-ui.jsx";
 import { formatDateLine } from "../lib/format.js";
 import { downloadLinks } from "../lib/downloadLinks.js";
+import { qrArtwork, tournamentInviteUrl } from "../lib/tournamentInvite.js";
 import {
   getCheckInPath,
   getTournamentPath,
@@ -211,13 +212,8 @@ function NextMotionStyles() {
   return <style dangerouslySetInnerHTML={{ __html: NEXT_MOTION_CSS }} />;
 }
 
-function absoluteTournamentUrl(path) {
-  const origin = downloadLinks.tournaments || "https://1v1tournaments.org";
-
-  return `${origin.replace(/\/$/, "")}${path}`;
-}
-
 function getQrUrl(value) {
+  if (Platform.OS === "web") return qrArtwork(value)?.uri;
   return `https://api.qrserver.com/v1/create-qr-code/?size=240x240&margin=12&data=${encodeURIComponent(value)}`;
 }
 
@@ -345,7 +341,7 @@ export default function NextScreen({ showDiscovery = false }) {
       : competitionStatus === "COMPLETE"
         ? "rose"
         : "blue";
-  const joinUrl = absoluteTournamentUrl(checkInPath);
+  const joinUrl = tournamentInviteUrl(tournament?.slug);
   const signupCount = getSignupCount(signupSummary);
   const rosterCap = getRosterCap(tournament);
   const openSeats = Math.max(rosterCap - signupCount, 0);
@@ -1117,6 +1113,7 @@ function CommunityCupsSection({
 }
 
 function StreamQrGrid({ appStoreUrl, isPhone, joinUrl }) {
+  if (!joinUrl) return null;
   return (
     <View style={[styles.heroQrSection, isPhone && styles.heroQrSectionPhone]}>
       <View style={styles.heroQrHeader}>
@@ -1156,6 +1153,7 @@ function StreamQrGrid({ appStoreUrl, isPhone, joinUrl }) {
 }
 
 function TournamentQrImage({ accessibilityLabel, actionLabel, isPhone, url }) {
+  const uri = useMemo(() => getQrUrl(url), [url]);
   const [failedUrl, setFailedUrl] = useState(null);
   const unavailable = failedUrl === url;
 
@@ -1173,7 +1171,7 @@ function TournamentQrImage({ accessibilityLabel, actionLabel, isPhone, url }) {
           accessibilityLabel={accessibilityLabel}
           onError={() => setFailedUrl(url)}
           resizeMode="contain"
-          source={{ uri: getQrUrl(url) }}
+          source={{ uri }}
           style={[styles.heroQr, isPhone && styles.heroQrPhone]}
         />
       )}

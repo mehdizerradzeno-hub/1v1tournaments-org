@@ -15,7 +15,7 @@ import {
   getTournamentPath,
   getUpcomingTournaments,
 } from '../lib/siteData.js';
-import { downloadLinks } from '../lib/downloadLinks.js';
+import { qrArtwork, tournamentInviteUrl } from '../lib/tournamentInvite.js';
 import {
   getNextPublicTournament,
   getPublicTournamentCatalog,
@@ -89,13 +89,8 @@ function getSignupCount(signupSummary) {
   return signupSummary?.count || signupSummary?.signups?.length || 0;
 }
 
-function absoluteTournamentUrl(path) {
-  const origin = downloadLinks.tournaments || 'https://1v1tournaments.org';
-
-  return `${origin.replace(/\/$/, '')}${path}`;
-}
-
 function getQrUrl(value) {
+  if (Platform.OS === 'web') return qrArtwork(value)?.uri;
   return `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=12&data=${encodeURIComponent(value)}`;
 }
 
@@ -227,7 +222,9 @@ export default function StreamModeScreen() {
   const tournamentPath = featuredTournament ? getTournamentPath(featuredTournament.slug) : '/';
   const signupPath = featuredTournament ? getCheckInPath(featuredTournament.slug) : '/';
   const matchStatusPath = featuredTournament ? `${tournamentPath}#my-match` : tournamentPath;
-  const joinUrl = absoluteTournamentUrl(signupPath);
+  const joinUrl = tournamentInviteUrl(featuredSlug);
+  const qrUri = joinUrl && getQrUrl(joinUrl);
+  const accepting = registrationMeta.value === 'open' && !featuredBracket;
   const signups = featuredSignupSummary.signups || [];
   const cap = getRosterCap(featuredTournament);
   const openSeats = Math.max(cap - getSignupCount(featuredSignupSummary), 0);
@@ -537,7 +534,7 @@ export default function StreamModeScreen() {
             </Surface>
           </View>
 
-          <Section
+          {qrUri && <Section
             description="Put this on stream when you want viewers to join from a phone."
             title="QR join card">
             <Surface style={[styles.qrCard, isWide && styles.qrCardWide]}>
@@ -545,21 +542,20 @@ export default function StreamModeScreen() {
                 <Image
                   accessibilityLabel="QR code for tournament signup"
                   resizeMode="contain"
-                  source={{ uri: getQrUrl(joinUrl) }}
+                  source={{ uri: qrUri }}
                   style={styles.qrImage}
                 />
               </View>
               <View style={styles.qrCopy}>
-                <Badge tone="accent">Scan to join</Badge>
-                <Text style={styles.qrTitle}>Join the next tournament</Text>
+                <Badge tone="accent">{accepting ? 'Scan to join' : 'Scan to view event'}</Badge>
+                <Text style={styles.qrTitle}>{featuredTournament.title}</Text>
                 <Text style={styles.qrUrl}>{joinUrl}</Text>
                 <View style={styles.qrActions}>
-                  <ActionButton href={signupPath}>Join</ActionButton>
-                  <ActionButton href="/next" variant="secondary">Short link</ActionButton>
+                  <ActionButton href={signupPath}>{accepting ? 'Join' : 'View event'}</ActionButton>
                 </View>
               </View>
             </Surface>
-          </Section>
+          </Section>}
 
           <Section
             description="Small cards for guests who scroll below the main stream board."
