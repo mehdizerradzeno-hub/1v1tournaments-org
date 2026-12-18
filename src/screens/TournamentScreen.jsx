@@ -41,7 +41,7 @@ import {
   isPublicMatchWinner,
 } from '../lib/publicBracketPresentation.js';
 import { getTournamentMode } from '../lib/tournamentModes.js';
-import { getTournamentPlayerAction, getTournamentPlayerSteps } from '../lib/tournamentPlayerFlow.js';
+import { getTournamentPlayerAction, getTournamentPlayerOutcome, getTournamentPlayerSteps } from '../lib/tournamentPlayerFlow.js';
 import {
   fetchTournamentPlayerStatus,
   fetchSignupSummary,
@@ -717,10 +717,10 @@ export default function TournamentScreen({ slug }) {
       <View nativeID="my-match">
         <PlayerStatusSpotlight
           gameName={gameName}
+          isBracketComplete={isBracketComplete}
           isBracketLive={isBracketLive}
           playerStatus={playerStatus}
           registrationMeta={registrationMeta}
-          result={result}
         />
       </View>
 
@@ -1481,13 +1481,12 @@ function statusBadgeLabel(nextStep) {
   }
 }
 
-function playerSpotlightTitle(playerStatus, result, isBracketLive, registrationMeta) {
+function playerSpotlightTitle(playerStatus, isBracketComplete, isBracketLive, registrationMeta) {
   const data = playerStatus.data;
 
   if (playerStatus.loading) return 'Checking your tournament status...';
   if (data?.currentMatch) return 'Your match is ready.';
-  if (data?.nextStep === 'champion') return 'You are the champion.';
-  if (result || data?.nextStep === 'complete') return 'Tournament results are posted.';
+  if (isBracketComplete) return 'Tournament results are posted.';
   if (data?.signup) return 'You are signed up.';
   if (isBracketLive) return data?.account ? 'Follow the live bracket.' : 'Sign in to find your match.';
   if (registrationMeta.value !== 'open') return 'Follow this tournament.';
@@ -1502,8 +1501,6 @@ function playerSpotlightBody(playerStatus, isBracketLive, registrationMeta, game
 
   if (playerStatus.loading) return 'One moment while we check this browser for a player account and roster seat.';
   if (data?.currentMatch) return `Open your assigned ${gameName} match from My Match, then return here after the game.`;
-  if (data?.nextStep === 'champion') return 'Nice. The bracket has you marked as tournament winner.';
-  if (data?.nextStep === 'complete') return 'This event is complete. You can review the final bracket and results.';
   if (signupName) return `${signupName} is on the roster. The host will publish match links when the bracket is ready.`;
   if (accountName && isBracketLive) return `${accountName} is signed in, but this bracket is already live. Check with the host if you expected a seat.`;
   if (isBracketLive) return 'Already registered? Sign in to see your assigned match. Spectators can follow the Bracket tab without an account.';
@@ -1514,13 +1511,15 @@ function playerSpotlightBody(playerStatus, isBracketLive, registrationMeta, game
 
 function PlayerStatusSpotlight({
   gameName,
+  isBracketComplete,
   isBracketLive,
   playerStatus,
   registrationMeta,
-  result,
 }) {
   const data = playerStatus.data || {};
-  const currentMatch = data.currentMatch || null;
+  const outcome = playerStatus.loading ? null : getTournamentPlayerOutcome(data, isBracketComplete);
+  const nextStep = outcome?.nextStep ?? data.nextStep;
+  const currentMatch = outcome ? null : data.currentMatch;
   const registrationOpen = registrationMeta.value === 'open' && !isBracketLive;
   const steps = getTournamentPlayerSteps({
     account: data.account,
@@ -1543,14 +1542,16 @@ function PlayerStatusSpotlight({
     <Surface style={[styles.statusSpotlight, currentMatch && styles.statusSpotlightReady]}>
       <View style={styles.statusSpotlightTopRow}>
         <View style={styles.statusSpotlightCopy}>
-          <Badge tone={statusTone(data.nextStep)}>{statusBadgeLabel(data.nextStep)}</Badge>
-          <Text style={styles.statusSpotlightTitle}>{playerSpotlightTitle(playerStatus, result, isBracketLive, registrationMeta)}</Text>
+          <Badge tone={statusTone(nextStep)}>{statusBadgeLabel(nextStep)}</Badge>
+          <Text style={styles.statusSpotlightTitle}>
+            {outcome?.title ?? playerSpotlightTitle(playerStatus, isBracketComplete, isBracketLive, registrationMeta)}
+          </Text>
           <Text style={styles.statusSpotlightBody}>
-            {playerSpotlightBody(playerStatus, isBracketLive, registrationMeta, gameName)}
+            {outcome?.body ?? playerSpotlightBody(playerStatus, isBracketLive, registrationMeta, gameName)}
           </Text>
         </View>
       </View>
-      <View style={styles.statusSpotlightSteps}>
+      {!outcome && <View style={styles.statusSpotlightSteps}>
         {steps.map((step, index) => (
           <View
             key={step.id}
@@ -1568,7 +1569,7 @@ function PlayerStatusSpotlight({
             </View>
           </View>
         ))}
-      </View>
+      </View>}
     </Surface>
   );
 }

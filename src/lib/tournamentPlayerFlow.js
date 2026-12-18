@@ -2,6 +2,36 @@ function buildStep({ id, title, body, complete, current }) {
   return { id, title, body, complete, current };
 }
 
+export function getTournamentPlayerOutcome({ nextStep, bracketStatus, signup }, isBracketComplete) {
+  if (nextStep === 'champion') {
+    return {
+      nextStep,
+      title: 'You are the champion.',
+      body: 'Nice. The bracket has you marked as tournament winner.',
+    };
+  }
+
+  // A losing finalist is still "eliminated" when the bracket is complete.
+  const finished = bracketStatus === 'complete' || isBracketComplete;
+  if (nextStep === 'complete' || (finished && (signup || nextStep === 'eliminated'))) {
+    return {
+      nextStep: 'complete',
+      title: 'Tournament results are posted.',
+      body: 'This event is complete. You can review the final bracket and results.',
+    };
+  }
+
+  if (nextStep === 'eliminated') {
+    return {
+      nextStep,
+      title: 'You’ve been eliminated.',
+      body: 'Follow the remaining matches in the live bracket.',
+    };
+  }
+
+  return null;
+}
+
 export function getTournamentPlayerSteps({ account, currentMatch, signup }) {
   const accountReady = Boolean(account);
   const joined = Boolean(accountReady && signup);
