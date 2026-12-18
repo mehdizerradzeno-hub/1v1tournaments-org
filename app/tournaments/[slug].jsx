@@ -26,5 +26,5 @@ export default function TournamentRoute() {
     return <CancelledSummerSeriesScreen />;
   }
 
-  return <TournamentScreen slug={normalizedSlug} />;
+  return <TournamentScreen key={normalizedSlug} slug={normalizedSlug} />;
 }

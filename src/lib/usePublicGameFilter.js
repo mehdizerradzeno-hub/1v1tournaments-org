@@ -2,7 +2,7 @@ import { useLocalSearchParams, usePathname, useRouter } from 'expo-router';
 
 import { normalizePublicGameSlug } from './publicPresentationCatalog.js';
 
-export function usePublicGameFilter() {
+export function usePublicGameFilter({ inPlace = false } = {}) {
   const params = useLocalSearchParams();
   const pathname = usePathname();
   const router = useRouter();
@@ -11,6 +11,11 @@ export function usePublicGameFilter() {
 
   function selectGame(nextGame) {
     const normalized = normalizePublicGameSlug(nextGame);
+
+    if (inPlace) {
+      router.setParams({ game: normalized || undefined });
+      return;
+    }
 
     if (!normalized) {
       router.push(pathname);

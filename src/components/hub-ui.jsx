@@ -16,6 +16,7 @@ import { ensureSitePerformanceTracking, trackSiteEvent } from '../lib/siteObserv
 import { useHydrated } from '../lib/useHydrated.js';
 import AcquisitionPreferences from './AcquisitionPreferences.jsx';
 import GoogleAnalyticsPreferences from './GoogleAnalyticsPreferences.jsx';
+import { PlayerHeader } from './PlayerDirectory.jsx';
 
 const PLAYER_ACCOUNT_CHANGED_EVENT = 'one-v-one-tournaments-player-account-changed';
 
@@ -735,6 +736,7 @@ export function RuleBlock({ section }) {
 }
 
 export function HubScreen({
+  playerView = false,
   accountOverride,
   accountLoadingOverride,
   accountHref = null,
@@ -791,11 +793,11 @@ export function HubScreen({
   const stickyActionItems = getStickyActionItems(primaryPaths);
   const hasHydratedViewport = isHydrated && width > 0;
   const showMobileNav = !forceTopNav && Platform.OS === 'web' && hasHydratedViewport && width < 720;
-  const showTopNav = showNavigation && (forceTopNav || !showMobileNav);
+  const showTopNav = !playerView && showNavigation && (forceTopNav || !showMobileNav);
   const showLaptopLayout = Platform.OS === 'web' && hasHydratedViewport && width >= 1360;
   const showTinyHeader = hasHydratedViewport && width < 520;
   const showStickyActions = stickyActions && pathname !== '/admin' && !showMobileNav;
-  const showDockedMobileNav = showNavigation && showMobileNav && pathname !== '/admin';
+  const showDockedMobileNav = !playerView && showNavigation && showMobileNav && pathname !== '/admin';
   const showInlineMobileNav = false;
   const showStickyActionCopy = hasHydratedViewport && width >= 430;
   const compactHero = heroVariant === 'compact';
@@ -978,11 +980,11 @@ export function HubScreen({
         <meta property="og:url" content={canonicalUrl} />
         <link rel="canonical" href={canonicalUrl} />
       </Head>
-      <View style={styles.root}>
-      <View style={styles.backdrop}>
+      <View style={[styles.root, playerView && { backgroundColor: '#0b1011' }]}>
+      {!playerView && <View style={styles.backdrop}>
         <View style={styles.backdropBandTop} />
         <View style={styles.backdropBandBottom} />
-      </View>
+      </View>}
       <SafeAreaView edges={['top']} style={styles.safeArea}>
         <ScrollView
           contentContainerStyle={[
@@ -993,8 +995,16 @@ export function HubScreen({
           ]}
           style={styles.mainScroll}
           showsVerticalScrollIndicator={false}>
-          <View style={[styles.page, showLaptopLayout && styles.pageLaptop]}>
-            {showHeader ? (
+          <View dataSet={playerView ? { playerShell: 'true' } : undefined} style={[styles.page, showLaptopLayout && styles.pageLaptop]}>
+            {playerView ? (
+              <PlayerHeader
+                account={resolvedPlayerAccount}
+                loading={resolvedPlayerAccountLoading}
+                accountPath={accountPath}
+                founder={canViewFounderAnalytics}
+                items={navItems}
+              />
+            ) : showHeader ? (
               <View style={[styles.brandRow, publicShell && styles.brandRowPublic, showLaptopLayout && styles.brandRowLaptop, showTinyHeader && styles.brandRowTiny]}>
                 <Link href="/" asChild>
                   <Pressable accessibilityRole="link" style={showTinyHeader ? styles.brandLinkTiny : styles.brandLink}>

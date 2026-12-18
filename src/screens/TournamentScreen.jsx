@@ -18,6 +18,8 @@ import {
   Surface,
 } from '../components/hub-ui.jsx';
 import { formatDateLine } from '../lib/format.js';
+import { PlayerLobby } from '../components/PlayerLobby.jsx';
+import CheckInScreen from './CheckInScreen.jsx';
 import { buildTournamentAccountPath } from '../lib/accountConnect.js';
 import {
   buildResultFromTournamentBracket,
@@ -417,7 +419,10 @@ function matchPlayersLabel(match) {
   return teams.length ? teams.join(' vs ') : 'Players appear after seeding';
 }
 
-export default function TournamentScreen({ slug }) {
+export default function TournamentScreen({ slug, fromCheckIn = false, initialAccountMode }) {
+  const [refreshId, setRefreshId] = useState(0);
+  const [receipt, setReceipt] = useState(null);
+  const refresh = () => setRefreshId(n => n + 1);
   const [activeTab, setActiveTab] = useState('play');
   const [liveBracket, setLiveBracket] = useState(null);
   const [bracketState, setBracketState] = useState({ loading: true, error: '' });
@@ -536,6 +541,8 @@ export default function TournamentScreen({ slug }) {
 
         if (active) {
           setPlayerStatus({ loading: false, error: '', data: result });
+          // Bridge a briefly stale roster only until the account status catches up.
+          setReceipt(prev => result.signup || prev?.owner !== result.account?.id || Date.now() > prev?.expires ? null : prev);
         }
       } catch (error) {
         if (active) {
@@ -563,7 +570,7 @@ export default function TournamentScreen({ slug }) {
       active = false;
       stopPolling();
     };
-  }, [slug, seededTournament]);
+  }, [slug, seededTournament, refreshId]);
 
   useEffect(() => {
     function syncTabToHash() {
@@ -588,6 +595,19 @@ export default function TournamentScreen({ slug }) {
   }, [slug]);
 
   if (!tournament) {
+    if (Platform.OS === 'web') return (
+      <HubScreen publicShell playerView showHero={false} stickyActions={false} title="Tournament">
+        <main className="pv">
+          <div className="pv-empty" role="status">
+            {tournamentLookup.loading ? 'Loading tournament…' : <>
+              <h2>{tournamentLookup.error ? 'Unable to load this tournament' : 'Tournament not found'}</h2>
+              {tournamentLookup.error && <button className="pv-link" onClick={refresh}>Try again</button>}
+              <a className="pv-link" href="/tournaments">All tournaments</a>
+            </>}
+          </div>
+        </main>
+      </HubScreen>
+    );
     if (tournamentLookup.loading) {
       return (
         <HubScreen
@@ -684,6 +704,40 @@ export default function TournamentScreen({ slug }) {
       );
     }
   }
+
+  if (Platform.OS === 'web' && ['spades', 'euchre'].includes(presentationGame?.slug)) {
+    const eventResult = getResultByTournamentSlug(slug) || buildResultFromTournamentBracket(visibleTournament, liveBracket);
+    const account = playerStatus.data?.account;
+    return (
+      <HubScreen publicShell playerView showHero={false} stickyActions={false} title={visibleTournament.title}
+        accountOverride={account || null} accountLoadingOverride={playerStatus.loading}
+        accountHref={account ? buildTournamentAccountPath(checkInPath, 'manage') : signInPath}>
+        <PlayerLobby
+          event={visibleTournament} game={presentationGame} status={playerStatus} summary={signupSummary}
+          bracket={liveBracket} bracketState={bracketState} registration={registrationMeta}
+          complete={isBracketComplete || visibleTournament.status === 'complete'} live={isBracketLive} result={eventResult}
+          signInPath={signInPath} initialAccountMode={initialAccountMode} receipt={receipt} refresh={refresh}
+          onAccountChange={() => {
+            setReceipt(null);
+            setPlayerStatus({ loading: true, error: '', data: null });
+            refresh();
+          }}
+          onJoined={({ signup, summary }) => {
+            setReceipt({ owner: account.id, signup, count: summary?.signupCount, expires: Date.now() + 60000 });
+          }}
+          tabs={TOURNAMENT_TABS} activeTab={activeTab} onSelect={handleSelectTab}
+          board={liveBracket && <LiveBracketBoard bracket={liveBracket} bracketPresentation={bracketPresentation}/>}
+          info={<>
+            {visibleTournament.agenda?.length > 0 && <AgendaList items={visibleTournament.agenda}/>}
+            {game?.ruleSections?.map(section => <RuleBlock key={section.title} section={section}/>)}
+            <a className="pv-link" href={presentationGame.infoPath}>About {presentationGame.shortName}</a>
+            {streams.map(stream => <StreamCard key={stream.slug} stream={stream}/>)}
+          </>}
+        />
+      </HubScreen>
+    );
+  }
+  if (fromCheckIn) return <CheckInScreen slug={slug} initialAccountMode={initialAccountMode}/>;
 
   return (
     <HubScreen

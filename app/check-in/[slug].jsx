@@ -1,4 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
+import { Platform } from 'react-native';
+import TournamentScreen from '../../src/screens/TournamentScreen.jsx';
 
 import CheckInScreen from '../../src/screens/CheckInScreen.jsx';
 import CancelledSummerSeriesScreen from '../../src/screens/CancelledSummerSeriesScreen.jsx';
@@ -26,6 +28,10 @@ export default function CheckInRoute() {
 
   if (isCancelledTournamentSlug(normalizedSlug)) {
     return <CancelledSummerSeriesScreen />;
+  }
+
+  if (Platform.OS === 'web') {
+    return <TournamentScreen key={normalizedSlug} fromCheckIn slug={normalizedSlug} initialAccountMode={normalizedMode} />;
   }
 
   return (
