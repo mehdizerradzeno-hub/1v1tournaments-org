@@ -444,6 +444,20 @@ export async function getAccountByEmail(email, options = {}) {
   return accountStore.get(accountKey(email), { type: 'json' });
 }
 
+// A username can be reassigned. Check its current owner against the immutable
+// account binding before using it as an admission credential.
+export async function getBoundPlayerUsername({ email, accountId, canonicalAccountId }, options = {}) {
+  if (!email || !accountId || !canonicalAccountId) return '';
+  const account = await getAccountByEmail(email, {
+    store: options.store || getStoreWithFallback('player-accounts', { consistency: 'strong' }),
+  });
+  if (!account || account.deletedAt || account.status === 'deleted'
+    || account.id !== accountId || accountCanonicalId(account) !== canonicalAccountId) {
+    return '';
+  }
+  return hasClaimedPlayerUsername(account) ? playerUsernameForAccount(account) : '';
+}
+
 export async function listAccountsByCanonicalIds(canonicalAccountIds, options = {}) {
   const requestedIds = new Set(
     (Array.isArray(canonicalAccountIds) ? canonicalAccountIds : [])

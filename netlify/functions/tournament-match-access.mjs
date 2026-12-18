@@ -7,6 +7,7 @@ import {
   cleanText,
   accountCanonicalId,
   getAccountFromEvent,
+  getBoundPlayerUsername,
   getJsonWithRetry,
   getStoreWithFallback,
   publicAccount,
@@ -34,6 +35,7 @@ import {
 } from './_tournament-game-contract.mjs';
 
 const SPADES_MATCH_BASE_URL = process.env.SPADES_MATCH_BASE_URL || 'https://1v1spades.com/match';
+const SPADES_USERNAME_CONTRACT_VERSION = '2026-10-13-username-1';
 const EUCHRE_MATCH_BASE_URL = process.env.EUCHRE_MATCH_BASE_URL || '';
 const GIN_MATCH_BASE_URL = process.env.GIN_MATCH_BASE_URL || 'https://onev1-gin-production-sn3e.onrender.com/';
 const MATCH_ID_RE = /^([a-z0-9]+(?:-[a-z0-9]+)*)-r([1-9]\d*)-m([1-9]\d*)$/i;
@@ -354,7 +356,34 @@ export async function issueTournamentMatchTicket(event, payload, dependencies = 
   });
 }
 
-async function verifyTicket(payload) {
+async function verifiedSpadesAccess(record, player, access, accountStore) {
+  const username = await getBoundPlayerUsername({
+    email: record.accountEmail,
+    accountId: record.accountId,
+    canonicalAccountId: access.canonicalAccountId,
+  }, { store: accountStore });
+  if (!username || username === 'guest' || /^guest_?(?:[a-f0-9]{4,}|player)$/.test(username)) {
+    return json(403, { error: 'This ticket requires a verified player username.', code: 'invalid_username' });
+  }
+
+  // Spades rejects mixed identities. Allowlist browser fields so neither the
+  // private account binding nor the other participant's record is returned.
+  return json(200, {
+    ok: true,
+    protocolVersion: SHARED_IDENTITY_PROTOCOL_VERSION,
+    matchId: record.matchId,
+    tournamentSlug: record.tournamentSlug,
+    seatIndex: access.seatIndex,
+    player: {
+      id: player.id,
+      seed: player.seed,
+      player: { contractVersion: SPADES_USERNAME_CONTRACT_VERSION, username },
+    },
+    expiresAt: record.expiresAt,
+  });
+}
+
+async function verifyTicket(payload, dependencies) {
   const ticket = cleanText(payload.ticket);
   const requestedMatchId = cleanMatchId(payload.matchId);
 
@@ -362,7 +391,7 @@ async function verifyTicket(payload) {
     return json(401, { error: 'Open this match from 1v1 Tournaments to get a player ticket.' });
   }
 
-  const record = await loadTicket(ticket);
+  const record = await (dependencies.loadTicket || loadTicket)(ticket);
 
   if (!record) {
     return json(401, { error: 'This match ticket was not found. Open the match from 1v1 Tournaments again.' });
@@ -378,9 +407,9 @@ async function verifyTicket(payload) {
     });
   }
 
-  assertTournamentMatchNotRevoked(await loadTournamentMatchRevocation(record.matchId));
+  assertTournamentMatchNotRevoked(await (dependencies.loadTournamentMatchRevocation || loadTournamentMatchRevocation)(record.matchId));
 
-  const bracket = await loadBracket(record.tournamentSlug);
+  const bracket = await (dependencies.loadBracket || loadBracket)(record.tournamentSlug);
   const matchLookup = findMatch(bracket, record.matchId);
 
   if (!bracket || !matchLookup) {
@@ -396,7 +425,7 @@ async function verifyTicket(payload) {
   const player = seatIndex === 0 || seatIndex === 1 ? match.players[seatIndex] : null;
 
   try {
-    assertTournamentTicketAccess({
+    const access = assertTournamentTicketAccess({
       record,
       bracket,
       match,
@@ -408,10 +437,13 @@ async function verifyTicket(payload) {
         seat: payload.seat,
       },
     });
+    if (access.game === 'spades') {
+      return verifiedSpadesAccess(record, player, access, dependencies.accountStore);
+    }
   } catch (error) {
     if (error instanceof TournamentGameContractError) {
       if (error.code === 'expired_ticket') {
-        await deleteTicket(ticket).catch(() => {});
+        await (dependencies.deleteTicket || deleteTicket)(ticket).catch(() => {});
       }
 
       return json(error.statusCode, { error: error.message, code: error.code });
@@ -423,7 +455,7 @@ async function verifyTicket(payload) {
   return json(200, matchAccessPayload({ bracket, round, match, seatIndex, ticketRecord: record }));
 }
 
-export async function handleTournamentMatchAccessEvent(event) {
+export async function handleTournamentMatchAccessEvent(event, dependencies = {}) {
   if (event.httpMethod === 'OPTIONS') {
     return json(204, {});
   }
@@ -442,11 +474,11 @@ export async function handleTournamentMatchAccessEvent(event) {
 
   try {
     if (payload.action === 'issue-ticket') {
-      return issueTournamentMatchTicket(event, payload);
+      return issueTournamentMatchTicket(event, payload, dependencies);
     }
 
     if (payload.action === 'verify-ticket') {
-      return verifyTicket(payload);
+      return await verifyTicket(payload, dependencies);
     }
 
     return json(400, { error: 'Choose a supported match access action.' });
