@@ -3,7 +3,8 @@ import { performance } from 'node:perf_hooks';
 const baseUrl = String(process.env.SMOKE_BASE_URL || 'https://1v1tournaments.org').replace(/\/$/, '');
 
 const pageChecks = [
-  { path: '/', markers: ['YOUR GAME. YOUR BRACKET.', 'Choose your table'] },
+  { path: '/', markers: ['Search tournaments or paste an invite link', 'Tournament schedule'] },
+  { path: '/tournaments', markers: ['Search tournaments or paste an invite link', 'Tournament schedule'] },
   { path: '/next', markers: ['Next tournament'] },
   { path: '/live', markers: ['Control room', 'Broadcast hub'] },
   { path: '/admin', markers: ['Admin dashboard', 'Sponsors'] },
@@ -125,13 +126,13 @@ if (hostedTournament) {
       kind: 'page',
       path: `/tournaments/${encodeURIComponent(slug)}`,
       expectedStatus: 200,
-      validate: (body) => body.includes('Looking up this hosted tournament'),
+      validate: (body) => body.includes('data-player-shell="true"') && body.includes('Loading tournament'),
     },
     {
       kind: 'page',
       path: `/check-in/${encodeURIComponent(slug)}`,
       expectedStatus: 200,
-      validate: (body) => body.includes('Looking up this hosted tournament signup page'),
+      validate: (body) => body.includes('data-player-shell="true"') && body.includes('Loading tournament'),
     },
     {
       kind: 'api',
