@@ -1,12 +1,13 @@
 import { toQR } from 'toqr';
-import { TOURNAMENTS_URL } from './downloadLinks.js';
+import { tournamentOrigin } from './downloadLinks.js';
 import { resolveTournamentAccountDestination } from './accountConnect.js';
 
 // Share only the event route, never the current address, session or match ticket.
 export function tournamentInviteUrl(slug) {
   if (typeof slug !== 'string' || slug.length > 80 || slug !== slug.trim()) return null;
   const path = '/check-in/' + slug;
-  return resolveTournamentAccountDestination(path) === path ? TOURNAMENTS_URL + path : null;
+  const origin = tournamentOrigin();
+  return origin && resolveTournamentAccountDestination(path) === path ? origin + path : null;
 }
 
 const QUIET_ZONE = 4;

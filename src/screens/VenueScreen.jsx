@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { TournamentInvite } from '../components/TournamentInvite.jsx';
 import { Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { ActionButton } from '../components/hub-ui.jsx';
-import { buildTournamentAccountPath } from '../lib/accountConnect.js';
+import { buildTournamentAccountPath, signOutAccountConnectSession, watchVenueSignOut, resolveTournamentAccountDestination } from '../lib/accountConnect.js';
 import { startVisibilityAwarePolling } from '../lib/visibilityPoller.js';
-import { venueRosterRequest } from '../lib/tournamentHostingClient.js';
+import { logoutPlayerAccount, venueRosterRequest } from '../lib/tournamentHostingClient.js';
 
 const phases = { registration: 'Registration', 'check-in': 'Check-in open', finalized: 'Roster finalized',
   live: 'In progress', complete: 'Event completed' };
@@ -124,7 +124,6 @@ function useVenueRoster(slug, admin, accountId, token) {
 export default function VenueScreen({ event, account, verification, admin = false, token = '', onExit }) {
   const { slug } = event;
   const { width } = useWindowDimensions();
-  const [gameUsername, setGameUsername] = useState('');
   const { data: roster, accessLost, busy, message, error, syncError, send, confirm, setConfirm, replace, setReplace, caps, setCaps }
     = useVenueRoster(slug, admin, account?.id, token);
   // Keep the render model defined while loading. Controls still require a server response.
@@ -137,10 +136,29 @@ export default function VenueScreen({ event, account, verification, admin = fals
   const duplicates = admin && rows.some(row => row.duplicateHandle);
   const canFinalize = !duplicates && data.participant >= event.minimumPlayers
     && rows.every(row => row.category === 'backup' || row.attendance === 'checked-in');
-  const path = '/check-in/' + slug;
+  const path = resolveTournamentAccountDestination('/check-in/' + slug);
+  const [leaving, setLeaving] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !account) return undefined;
+    return watchVenueSignOut();
+  }, [account]);
+
+  async function signOut() {
+    if (busy || leaving) return;
+    setLogoutError('');
+    setLeaving(true);
+    try {
+      await signOutAccountConnectSession(logoutPlayerAccount);
+      globalThis.location.replace(path);
+    } catch {
+      setLogoutError('Could not sign out. Please try again.');
+      setLeaving(false);
+    }
+  }
 
   function button(label, press, variant = 'secondary', disabled = false) {
-    return <ActionButton disabled={busy || disabled} onPress={press} variant={variant}>{label}</ActionButton>;
+    return <ActionButton disabled={busy || leaving || disabled} onPress={press} variant={variant}>{label}</ActionButton>;
   }
 
   function playerControls() {
@@ -162,13 +180,14 @@ export default function VenueScreen({ event, account, verification, admin = fals
       </>;
     }
     if (!account || account.usernameRequired) {
-      return <ActionButton href={buildTournamentAccountPath(account ? '/' : path, account ? 'manage' : 'signin')}>
+      return <ActionButton href={buildTournamentAccountPath(path, account ? 'manage' : 'signin')}>
         {account ? 'Finish account setup' : 'Sign in to register'}
       </ActionButton>;
     }
     return <>
-      <Text style={s.heading}>{mine ? (mine.category === 'participant' ? 'Participant confirmed' : 'Backup confirmed') : account.playerName}</Text>
-      {mine && <Text style={s.copy}>{mine.playerName}  ·  {mine.attendance === 'pending' ? 'Check in with the host on arrival.' : mine.attendance}</Text>}
+      <Text style={s.heading}>{mine ? (mine.category === 'participant' ? 'Participant confirmed' : 'Backup confirmed') : 'Signed in as @' + account.playerName}</Text>
+      {mine && <Text style={s.copy}>@{account.playerName}  ·  {mine.attendance === 'pending' ? 'Check in with the host on arrival.' : mine.attendance}</Text>}
+      {!final && <Text style={s.copy}>We’ll confirm your Spades account in person at check-in.</Text>}
       {!data.open ? <Text style={s.copy}>Registration closed. Contact the organizer for help.</Text> :
         confirm === 'withdraw' && mine ? <>
           <Text style={s.heading}>Withdraw from this event?</Text>
@@ -178,17 +197,14 @@ export default function VenueScreen({ event, account, verification, admin = fals
             {button('Keep my spot', () => setConfirm(''))}
           </View>
         </> : <>
-          {!mine && <TextInput style={s.input} value={gameUsername} onChangeText={setGameUsername}
-            autoCapitalize="none" autoCorrect={false} accessibilityLabel="Game username"
-            placeholder="Game username (optional)" placeholderTextColor={muted} />}
           <View style={s.buttons}>
             {Object.keys(labels).map(category => {
               if (category === mine?.category) return null;
               const full = data[category] >= data[category + 'Capacity'];
               const label = (mine ? 'Switch to ' : 'Register as ') + category;
               return <ActionButton key={category} variant={category === 'participant' ? 'primary' : 'secondary'}
-                disabled={busy || full || (mine && mine.attendance !== 'pending')}
-                onPress={() => send(mine ? 'switch' : 'register', mine ? { signupId: mine.id, category } : { category, gameUsername },
+                disabled={busy || leaving || full || (mine && mine.attendance !== 'pending')}
+                onPress={() => send(mine ? 'switch' : 'register', mine ? { signupId: mine.id, category } : { category },
                   mine ? 'Registration changed.' : 'Registration saved.')}>
                 {full ? labels[category] + ' full' : label}
               </ActionButton>;
@@ -272,15 +288,20 @@ export default function VenueScreen({ event, account, verification, admin = fals
 
   if (accessLost) return <View style={[s.page, s.center]}>
     <Text accessibilityRole="alert" style={s.copy}>Roster unavailable. Reload and sign in with an authorized account.</Text>
-    <ActionButton href="/account">Account</ActionButton>
+    {admin ? <ActionButton href="/account">Account</ActionButton>
+      : <ActionButton href={buildTournamentAccountPath(path)}>Sign in</ActionButton>}
   </View>;
 
   return <ScrollView style={s.page} contentContainerStyle={s.center}>
     <View style={[s.wrap, width < 375 && { padding: 12 }]}>
       <View style={s.line}>
         <Text style={s.brand}>1V1   /   SPADES</Text>
-        {button('Refresh', () => send(null, {}, 'Roster refreshed.'))}
+        <View style={s.buttons}>
+          {button('Refresh', () => send(null, {}, 'Roster refreshed.'))}
+          {!admin && account && Platform.OS === 'web' && button(leaving ? 'Signing out…' : 'Sign out', signOut)}
+        </View>
       </View>
+      {logoutError ? <Text accessibilityRole="alert" style={s.date}>{logoutError}</Text> : null}
       <Text style={s.title}>{event.title}</Text>
       {Platform.OS === 'web' && !admin && <div className="pv" style={{
         '--gold':gold, '--muted':muted, '--line':'#38342d', '--surface':'#171719', padding:0, margin:0,
@@ -323,7 +344,7 @@ export default function VenueScreen({ event, account, verification, admin = fals
       </View>}
       <View style={s.buttons}>
         {admin && button('Event selector', onExit)}
-        {!admin && account && <ActionButton href={buildTournamentAccountPath('/', 'manage')} variant="secondary">Account</ActionButton>}
+        {!admin && account && <ActionButton href={buildTournamentAccountPath(path, 'manage')} variant="secondary">Account</ActionButton>}
         <ActionButton href={admin ? path : '/tournaments'} variant="secondary">{admin ? 'Player page' : 'All events'}</ActionButton>
       </View>
     </View>

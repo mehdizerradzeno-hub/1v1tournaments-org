@@ -1,3 +1,4 @@
+import { tournamentOrigin, TOURNAMENTS_URL } from './downloadLinks.js';
 import { prepareSharedAccountLaunch } from './sharedAccountLaunch.js';
 
 export const SHARED_ACCOUNT_ACTIONS = Object.freeze([
@@ -15,7 +16,7 @@ export function resolveTournamentAccountDestination(value) {
   if (typeof destination !== 'string') return '/';
 
   const normalizedDestination = destination.trim();
-  if (normalizedDestination === SPADES_HOSTING_DESTINATION) {
+  if (tournamentOrigin() === TOURNAMENTS_URL && normalizedDestination === SPADES_HOSTING_DESTINATION) {
     return normalizedDestination;
   }
   return TOURNAMENT_CHECK_IN_PATH.test(normalizedDestination)
@@ -148,4 +149,35 @@ export async function signOutAccountConnectSession(logoutOperation) {
   }
 
   return { account: null, mode: 'signin' };
+}
+
+// WebKit can share the new localStorage value without dispatching storage
+// to a second visible tab. Compare a marker locally, never poll the account API.
+export function watchVenueSignOut(page = globalThis) {
+  function marker() {
+    try { return page.localStorage?.getItem('hub-event-logout'); }
+    catch { return undefined; }
+  }
+  const initial = marker();
+  let refreshing = false;
+  function check(event) {
+    if (refreshing) return;
+    if (event?.persisted || event?.key === 'hub-event-logout' || marker() !== initial) {
+      refreshing = true;
+      page.location.reload();
+    }
+  }
+  const visible = () => {
+    if (page.document.visibilityState !== 'hidden') check();
+  };
+  const timer = page.setInterval(visible, 2000);
+  page.addEventListener('pageshow', check);
+  page.addEventListener('storage', check);
+  page.document.addEventListener('visibilitychange', visible);
+  return () => {
+    page.clearInterval(timer);
+    page.removeEventListener('pageshow', check);
+    page.removeEventListener('storage', check);
+    page.document.removeEventListener('visibilitychange', visible);
+  };
 }

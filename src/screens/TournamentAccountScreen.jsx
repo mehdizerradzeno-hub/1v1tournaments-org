@@ -22,12 +22,12 @@ export default function TournamentAccountScreen({
       accountActions={SHARED_ACCOUNT_ACTIONS}
       badgeLabel="1V1 ACCOUNT"
       destination={destination}
-      gameName={requireAccountSelection ? 'Spades hosting' : 'Tournament Hub'}
+      gameName={requireAccountSelection ? 'Spades hosting' : destination.startsWith('/check-in/') ? 'event' : 'Tournament Hub'}
       initialEmail={initialEmail}
       initialMode={initialMode}
       initialRecoveryToken={initialRecoveryToken}
       prepareReturn={() => prepareTournamentAccountReturn(destination)}
-      requireAccountSelection={requireAccountSelection}
+      requireAccountSelection={requireAccountSelection || (initialMode === 'manage' && destination.startsWith('/check-in/'))}
       returnAfterSignOut={!requireAccountSelection}
       signedOutManageFallback
       useHubShell
