@@ -598,7 +598,7 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
     if (Platform.OS === 'web') return (
       <HubScreen publicShell playerView showHero={false} stickyActions={false} title="Tournament">
         <main className="pv">
-          <div className="pv-empty" role="status">
+          <div className="pv-empty pv-event-lookup" role="status">
             {tournamentLookup.loading ? 'Loading tournament…' : <>
               <h2>{tournamentLookup.error ? 'Unable to load this tournament' : 'Tournament not found'}</h2>
               {tournamentLookup.error && <button className="pv-link" onClick={refresh}>Try again</button>}

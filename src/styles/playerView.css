@@ -88,6 +88,7 @@
 .pv-empty>svg {color:var(--gold)}
 .pv-empty p {margin-top:6px}
 .pv-empty .pv-link {margin-left:auto}
+.pv .pv-event-lookup .pv-link {min-height:44px;max-width:100%;align-items:center}
 .pv-bottom {margin:26px 0 12px;color:var(--muted);font-size:14px}
 .pv .pv-link,.pv .pv-back {display:inline-flex;font-size:14px;color:var(--gold);font-weight:650;width:fit-content}
 .pv .pv-link:hover {text-decoration:underline}

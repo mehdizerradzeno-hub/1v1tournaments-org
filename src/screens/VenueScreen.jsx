@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { TournamentInvite } from '../components/TournamentInvite.jsx';
 import { Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { ActionButton } from '../components/hub-ui.jsx';
@@ -19,55 +19,127 @@ function download(blob, slug) {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
 }
 
-export default function VenueScreen({ event, account, verification, admin = false, token = '', onExit }) {
-  const { slug } = event;
-  const { width } = useWindowDimensions();
+function useVenueRoster(slug, admin, accountId, token) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState('');
   const [replace, setReplace] = useState(null);
-  const [gameUsername, setGameUsername] = useState('');
   const [caps, setCaps] = useState(null);
+  const [syncError, setSyncError] = useState('');
+  // A later action supersedes earlier reads. Discard any late result after navigation.
+  const request = useRef(null);
+  const writing = useRef(false);
+  const revision = useRef(null);
+
+  const clearSelection = useCallback(() => {
+    setConfirm('');
+    setReplace(null);
+    setCaps(null);
+  }, []);
+
+  const accept = useCallback(result => {
+    if (revision.current !== null && revision.current !== result.revision) {
+      clearSelection();
+      setMessage('');
+      setError('');
+    }
+    revision.current = result.revision;
+    setData(result);
+    setSyncError('');
+  }, [clearSelection]);
+
+  const denyAccess = useCallback(() => {
+    setData(null);
+    setMessage('');
+    clearSelection();
+  }, [clearSelection]);
+
   useEffect(() => {
     let active = true;
-    venueRosterRequest(slug, admin, null, token, account?.id).then(result => {
-      if (active) setData(result);
-    }).catch(err => { if (active) setError(err.message); });
-    return () => { active = false; };
-  }, [slug, admin, account?.id, token]);
-
-  const rows = data?.signups || [];
-  const mine = rows.find(row => row.currentPlayer && account);
-  const absent = rows.find(row => row.id === replace);
-  const checkIn = data?.phase === 'check-in';
-  const final = data?.finalized;
-  const canFinalize = data?.participant >= event.minimumPlayers
-    && rows.every(row => row.category === 'backup' || row.attendance === 'checked-in');
-  const path = '/check-in/' + slug;
+    let reading = false;
+    async function refresh() {
+      if (reading || writing.current || globalThis.document?.hidden) return;
+      reading = true;
+      const id = Symbol();
+      request.current = id;
+      try {
+        const result = await venueRosterRequest(slug, admin, null, token, accountId);
+        if (active && request.current === id) accept(result);
+      } catch (err) {
+        if (!active || request.current !== id) return;
+        if ([401, 403, 404, 409].includes(err.status)) denyAccess();
+        setSyncError('Could not refresh the roster. ' + err.message);
+      } finally {
+        reading = false;
+      }
+    }
+    refresh();
+    const timer = setInterval(refresh, admin ? 8000 : 15000);
+    globalThis.document?.addEventListener('visibilitychange', refresh);
+    globalThis.window?.addEventListener('pageshow', refresh);
+    return () => {
+      active = false;
+      request.current = null;
+      writing.current = false;
+      clearInterval(timer);
+      globalThis.document?.removeEventListener('visibilitychange', refresh);
+      globalThis.window?.removeEventListener('pageshow', refresh);
+    };
+  }, [slug, admin, accountId, token, accept, denyAccess]);
 
   async function send(action, fields = {}, feedback = 'Roster updated.') {
-    if (busy) return;
+    if (writing.current) return;
+    writing.current = true;
+    const id = Symbol();
+    request.current = id;
     setBusy(true);
     setError('');
     setMessage('');
     try {
       const result = await venueRosterRequest(slug, admin, action ? {
         action, ...fields, ...(admin ? { revision: data.revision } : {}),
-      } : null, token, account?.id);
+      } : null, token, accountId);
+      if (request.current !== id) return;
       if (action === 'export-csv') download(result, slug);
-      else setData(result);
+      else accept(result);
       setMessage(feedback);
-      setConfirm('');
-      setReplace(null);
-      setCaps(null);
+      clearSelection();
     } catch (err) {
+      if (request.current !== id) return;
+      if ([401, 404].includes(err.status) || (admin && err.status === 403)
+          || (!action && [403, 409].includes(err.status))) denyAccess();
+      if (err.status === 409) clearSelection();
       setError(err.message);
     } finally {
-      setBusy(false);
+      if (request.current === id) {
+        writing.current = false;
+        setBusy(false);
+      }
     }
   }
+
+  return { data, busy, message, error, syncError, send, confirm, setConfirm, replace, setReplace, caps, setCaps };
+}
+
+export default function VenueScreen({ event, account, verification, admin = false, token = '', onExit }) {
+  const { slug } = event;
+  const { width } = useWindowDimensions();
+  const [gameUsername, setGameUsername] = useState('');
+  const { data: roster, busy, message, error, syncError, send, confirm, setConfirm, replace, setReplace, caps, setCaps }
+    = useVenueRoster(slug, admin, account?.id, token);
+  // Keep the render model defined while loading. Controls still require a server response.
+  const data = roster ?? {};
+  const rows = data.signups || [];
+  const mine = rows.find(row => row.currentPlayer && account);
+  const absent = rows.find(row => row.id === replace);
+  const checkIn = data.phase === 'check-in';
+  const final = data.finalized;
+  const duplicates = admin && rows.some(row => row.duplicateHandle);
+  const canFinalize = !duplicates && data.participant >= event.minimumPlayers
+    && rows.every(row => row.category === 'backup' || row.attendance === 'checked-in');
+  const path = '/check-in/' + slug;
 
   function button(label, press, variant = 'secondary', disabled = false) {
     return <ActionButton disabled={busy || disabled} onPress={press} variant={variant}>{label}</ActionButton>;
@@ -149,6 +221,8 @@ export default function VenueScreen({ event, account, verification, admin = fals
     </>;
     return <>
       <Text style={s.heading}>Organizer controls</Text>
+      <Text style={s.copy}>Verify each game username in person. Confirm missing names separately before transfer.</Text>
+      {duplicates && <Text accessibilityRole="alert" style={s.date}>Resolve duplicate participant game usernames before finalizing.</Text>}
       <Text style={s.copy}>Participants checked in · {rows.filter(row => row.category === 'participant' && row.attendance === 'checked-in').length} · {rows.filter(row => row.attendance === 'absent').length} absent</Text>
       <View style={s.buttons}>
         {button(data.locked ? 'Unlock registration' : 'Lock registration', () => send('set-lock', { locked: !data.locked }))}
@@ -207,11 +281,12 @@ export default function VenueScreen({ event, account, verification, admin = fals
       <Text style={s.title}>{event.title}</Text>
       {Platform.OS === 'web' && !admin && <div className="pv" style={{
         '--gold':gold, '--muted':muted, '--line':'#38342d', '--surface':'#171719', padding:0, margin:0,
-      }}><TournamentInvite event={event} accepting={Boolean(data?.open)}/></div>}
+      }}><TournamentInvite event={event} accepting={Boolean(data.open)}/></div>}
       <Text style={s.date}>{new Date(event.date).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: event.timeZone })}</Text>
       <Text style={s.copy}>{event.summary}</Text>
-      {!data && !error && <Text style={s.copy}>Loading roster…</Text>}
-      {data && <>
+      {syncError ? <Text accessibilityRole="alert" style={s.date}>{syncError}</Text> : null}
+      {!roster && !error && !syncError && <Text style={s.copy}>Loading roster…</Text>}
+      {roster && <>
         <View style={s.metrics}>
           {Object.keys(labels).map(key => <View key={key} style={[s.panel, s.metric]}>
             <Text style={s.copy}>{labels[key]}</Text>
@@ -227,7 +302,7 @@ export default function VenueScreen({ event, account, verification, admin = fals
       </>}
       {error ? <Text accessibilityRole="alert" style={[s.copy, { color: '#ffaaa2' }]}>{error}</Text> : null}
       {message ? <Text accessibilityLiveRegion="polite" style={s.date}>{message}</Text> : null}
-      {data && <View style={width >= 900 ? s.metrics : s.stack}>
+      {roster && <View style={width >= 900 ? s.metrics : s.stack}>
         {Object.keys(labels).map(key => <View style={[s.panel, width >= 900 && s.metric]} key={key}>
           <Text style={s.heading}>{labels[key]}  ·  {data[key]}</Text>
           {!data[key] && <Text style={s.copy}>No registrations yet.</Text>}
@@ -236,6 +311,9 @@ export default function VenueScreen({ event, account, verification, admin = fals
               <Text style={s.name}>{String(i + 1).padStart(2, '0')}   {row.playerName}{row.currentPlayer ? '  ·  You' : ''}</Text>
               {admin && <Text style={s.date}>{row.attendance}</Text>}
             </View>
+            {admin && <Text style={row.duplicateHandle ? s.date : s.copy}>
+              {row.duplicateHandle ? 'Duplicate game username · ' : 'Game username · '}{row.gameUsername || 'Not supplied'}
+            </Text>}
             {admin && !final && manage(row)}
           </View>)}
         </View>)}

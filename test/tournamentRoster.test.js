@@ -112,3 +112,40 @@ test('private access needs a verified bound account grant for this exact event',
   assert.equal(accountMayView({...event,visibility:'unlisted'},null),true);
   assert.equal(accountMayView({...event,visibility:'public'},null),true);
 });
+
+test('only organizers can inspect claimed game usernames and conflicting participants', async () => {
+  const f = fixture(slug);
+  const entries = ['Seat_1', 'SEAT_1', '', '', 'seat_1', 'other', 'OTHER'].map((game_username, i) => ({
+    id: randomUUID(), game_username, player_name: 'Player_' + i, attendance: 'checked-in',
+    category: i === 4 || i === 6 ? 'backup' : 'participant',
+  }));
+  const queries = [];
+  const client = {
+    release() {},
+    async query(sql) {
+      queries.push(sql);
+      if (sql.startsWith('SELECT * FROM venue_entries')) return { rows: entries };
+      if (sql.startsWith('SELECT * FROM venue_rosters')) return { rows: [{
+        phase: 'check-in', participant_capacity: 32, backup_capacity: 8, revision: 1,
+      }] };
+      return { rows: [] };
+    },
+  };
+  const request = (admin, payload = null) => venueRequest({ headers: {} }, slug, payload, admin, {
+    pool: { connect: () => client }, event: () => f.event, account: () => f.account(1),
+    authorize: () => ({ ok: true, account: f.account(0) }),
+  });
+  const player = await request(false);
+  assert.equal(player.statusCode, 200);
+  assert.doesNotMatch(player.body, /gameUsername|duplicateHandle|Seat_1/);
+  const host = await request(true);
+  assert.equal(host.statusCode, 200);
+  const { signups } = JSON.parse(host.body).rosters[0];
+  assert.equal(signups[0].gameUsername, 'Seat_1');
+  assert.deepEqual(signups.map(row => row.duplicateHandle), [true, true, false, false, false, false, false]);
+  const result = await request(true, { action: 'finalize-roster', requestId: randomUUID(), revision: 1 });
+  assert.equal(result.statusCode, 409);
+  assert.match(result.body, /duplicate participant game usernames/);
+  assert.equal(queries.at(-1), 'ROLLBACK');
+  assert.ok(!queries.some(sql => sql.startsWith('UPDATE') || sql.startsWith('INSERT INTO venue_actions')));
+});
