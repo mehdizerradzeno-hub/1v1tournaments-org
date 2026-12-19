@@ -1,3 +1,4 @@
+import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { getStoreWithFallback, isEmailLike } from './_account-utils.mjs';
 import { emailProviderConfigured, sendPlayerEmail } from './_player-email.mjs';
 import {
@@ -12,10 +13,10 @@ import { listHostedTournaments } from './_tournament-events-utils.mjs';
 const MAX_PER_RUN = Math.min(100, Math.max(1, Number(process.env.TOURNAMENT_REMINDER_BATCH_SIZE) || 50));
 
 async function loadSignups(tournamentSlug) {
-  const store = getStoreWithFallback('tournament-signups');
+  const store = registrationStore();
   const { blobs } = await store.list({ prefix: `${tournamentSlug}/` });
   const records = await Promise.all(blobs.map((blob) => store.get(blob.key, { type: 'json' })));
-  return records.filter((record) => record?.status !== 'withdrawn' && isEmailLike(record?.contactEmail));
+  return records.filter((record) => activeRegistration(record) && isEmailLike(record?.contactEmail));
 }
 
 export async function runTournamentReminders(now = new Date()) {

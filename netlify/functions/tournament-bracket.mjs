@@ -1,3 +1,4 @@
+import { registrationStore } from './_standard-registration.mjs';
 import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
 import { getStore } from '@netlify/blobs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
@@ -624,7 +625,7 @@ export function buildThreePlayerTwoLifeBracket({ tournamentSlug, signups, includ
 }
 
 async function loadTournamentSignups(tournamentSlug) {
-  const store = getStoreWithFallback('tournament-signups');
+  const store = registrationStore();
   const { blobs } = await store.list({ prefix: `${tournamentSlug}/` });
   const signups = await Promise.all(blobs.map((blob) => store.get(blob.key, { type: 'json' })));
 

@@ -1,3 +1,4 @@
+import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { venueRequest } from './_tournament-roster.mjs';
 import { getStore } from '@netlify/blobs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
@@ -47,7 +48,7 @@ function getStoreWithFallback(name) {
 }
 
 function getSignupStore() {
-  return getStoreWithFallback('tournament-signups');
+  return registrationStore();
 }
 
 function getBracketStore() {
@@ -93,7 +94,7 @@ async function loadSignups(store, requestedSlug) {
     blobs.map((blob) => store.get(blob.key, { type: 'json' })),
   );
 
-  return signups.filter(Boolean);
+  return signups.filter(activeRegistration);
 }
 
 async function deleteTournamentSignups(store, tournamentSlug) {

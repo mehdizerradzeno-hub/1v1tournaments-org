@@ -1,3 +1,4 @@
+import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 import { venueRequest } from './_tournament-roster.mjs';
 import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
@@ -69,21 +70,6 @@ async function getTournamentDate(tournamentSlug) {
 
 function isEmailLike(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-}
-
-function getSignupStore() {
-  const siteID = process.env.BLOBS_SITE_ID || process.env.NETLIFY_SITE_ID;
-  const token = process.env.BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN;
-
-  if (siteID && token) {
-    return getStore({
-      name: 'tournament-signups',
-      siteID,
-      token,
-    });
-  }
-
-  return getStore('tournament-signups');
 }
 
 function getBracketStore() {
@@ -163,7 +149,7 @@ async function loadTournamentSignups(store, tournamentSlug) {
   const { blobs } = await store.list({ prefix: `${tournamentSlug}/` });
   const signups = await Promise.all(blobs.map((blob) => store.get(blob.key, { type: 'json' })));
 
-  return signups.filter(Boolean).sort((first, second) => {
+  return signups.filter(activeRegistration).sort((first, second) => {
     return String(first.createdAt || '').localeCompare(String(second.createdAt || ''));
   });
 }
@@ -227,7 +213,7 @@ export async function handleTournamentSignupEvent(event, dependencies = {}) {
     if (tournamentSlug.startsWith('venue-r2-')) return venueRequest(event, tournamentSlug, null, false);
     try {
       if (!await mayViewSlug(event, tournamentSlug)) return hiddenTournament();
-      const store = getSignupStore();
+      const store = registrationStore();
       let account = null;
 
       try {
@@ -326,7 +312,7 @@ export async function handleTournamentSignupEvent(event, dependencies = {}) {
       });
     }
 
-    const store = getSignupStore();
+    const store = registrationStore();
     const { settings, date: tournamentDate } = await getTournamentDate(tournamentSlug);
     const key = signupKey(tournamentSlug, account.id);
     const legacyEmailKey = signupKey(tournamentSlug, contactEmail);
@@ -335,6 +321,7 @@ export async function handleTournamentSignupEvent(event, dependencies = {}) {
       ? null
       : await store.get(legacyEmailKey, { type: 'json' });
     const existing = existingByAccount || existingByLegacyEmail;
+    if (existing?.status === 'withdrawn') return json(409, { error: 'This registration was withdrawn.' });
     const pilotPolicy = await loadEuchrePilotPolicy(tournamentSlug);
     const pilotAccess = evaluateEuchrePilotSignupAccess(
       pilotPolicy,

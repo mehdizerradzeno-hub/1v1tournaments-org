@@ -1,3 +1,4 @@
+import { activeRegistration } from './_standard-registration.mjs';
 import { createHash } from 'node:crypto';
 
 import { accountCanonicalId, cleanText, getStoreWithFallback } from './_account-utils.mjs';
@@ -43,7 +44,7 @@ function getStores(options = {}) {
     bracketStore: options.bracketStore || getStoreWithFallback(BRACKET_STORE_NAME),
     eventStore: options.eventStore || getStoreWithFallback(EVENT_STORE_NAME),
     seriesStore: options.seriesStore || getStoreWithFallback(TOURNAMENT_SERIES_STORE_NAME),
-    signupStore: options.signupStore || getStoreWithFallback(SIGNUP_STORE_NAME),
+    signupStore: options.signupStore || getStoreWithFallback(SIGNUP_STORE_NAME, { consistency: 'strong' }),
   };
 }
 
@@ -303,7 +304,9 @@ async function occurrenceLock(record, stores, now) {
     stores.bracketStore.get(eventKey(record.slug), { type: 'json' }),
   ]);
 
-  if ((signupList?.blobs || []).length > 0) return 'registered';
+  for (const blob of signupList?.blobs || []) {
+    if (activeRegistration(await stores.signupStore.get(blob.key, { type: 'json' }))) return 'registered';
+  }
   if (bracket) return 'bracketed';
   return '';
 }

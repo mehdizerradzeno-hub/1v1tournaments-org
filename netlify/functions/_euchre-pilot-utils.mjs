@@ -1,3 +1,4 @@
+import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { getStoreWithFallback } from './_account-utils.mjs';
 import {
   buildEuchrePilotReadiness,
@@ -39,7 +40,7 @@ export async function saveEuchrePilotPolicy(policy) {
 }
 
 export async function loadEuchrePilotReadiness(policy) {
-  const signupStore = getStoreWithFallback('tournament-signups');
+  const signupStore = registrationStore();
   const bracketStore = getStoreWithFallback('tournament-brackets');
   const { blobs } = await signupStore.list({ prefix: `${policy.tournamentSlug}/` });
   const [signupReads, bracket] = await Promise.all([
@@ -49,7 +50,7 @@ export async function loadEuchrePilotReadiness(policy) {
 
   return buildEuchrePilotReadiness({
     policy,
-    signups: signupReads.filter(Boolean),
+    signups: signupReads.filter(activeRegistration),
     bracket,
   });
 }
