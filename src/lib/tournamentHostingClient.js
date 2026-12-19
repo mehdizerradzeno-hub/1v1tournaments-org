@@ -246,6 +246,11 @@ export async function logoutPlayerAccount() {
     throw new Error(result?.error || 'Player account could not be signed out.');
   }
 
+  if (result.ok && result.account === null) {
+    try {
+      globalThis.localStorage?.setItem('hub-event-logout', String(Date.now()));
+    } catch { /* Storage can be unavailable in private browsing. */ }
+  }
   notifyAnalyticsAccountChanged(null);
   return result;
 }
