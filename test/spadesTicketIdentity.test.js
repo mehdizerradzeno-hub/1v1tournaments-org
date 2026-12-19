@@ -21,6 +21,7 @@ async function fixture(game = 'spades', seatIndex = 0) {
   const tickets = new Map();
   const dependencies = {
     getAccountFromEvent: async () => account,
+    currentEvent: async () => ({ slug, visibility:'public' }),
     isHostedTournamentDeleted: async () => false,
     loadTournamentMatchRevocation: async () => null,
     loadBracket: async id => id === slug ? bracket : null,
@@ -109,4 +110,20 @@ test('Euchre verification keeps its existing seat, identity, roster and return p
   assert.deepEqual(body.player, player);
   assert.deepEqual(body.match.players[1], player);
   assert.equal(body.tournamentContext.returnPath, '/tournaments/test-euchre');
+});
+
+test('a revoked private-event grant denies an otherwise valid bound match ticket', async t => {
+  const { dependencies, slug, account, verify } = await fixture();
+  const previous = process.env.TOURNAMENT_PRIVATE_ACCESS_JSON;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TOURNAMENT_PRIVATE_ACCESS_JSON;
+    else process.env.TOURNAMENT_PRIVATE_ACCESS_JSON = previous;
+  });
+  dependencies.currentEvent = async () => ({ slug, visibility:'private' });
+  process.env.TOURNAMENT_PRIVATE_ACCESS_JSON = JSON.stringify({[slug]:[account.canonicalAccountId]});
+  assert.equal((await verify({})).statusCode,200);
+  delete process.env.TOURNAMENT_PRIVATE_ACCESS_JSON;
+  const blocked = await verify({});
+  assert.equal(blocked.statusCode,404);
+  assert.doesNotMatch(blocked.body,/username|accountId|player|matchId/);
 });

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { handler as tournamentSignup } from '../netlify/functions/tournament-signup.mjs';
+import { handleTournamentSignupEvent as tournamentSignup } from '../netlify/functions/tournament-signup.mjs';
 import { isCancelledTournamentSlug } from '../src/lib/tournamentCancellation.js';
 import { siteData } from '../src/lib/siteData.js';
 import { deriveTournamentLifecycle } from '../src/lib/tournamentLifecycle.js';

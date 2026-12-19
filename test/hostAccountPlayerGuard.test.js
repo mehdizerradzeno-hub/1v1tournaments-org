@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {
   HOST_ACCOUNT_PLAYER_BLOCK_CODE,
   HOST_ACCOUNT_PLAYER_BLOCK_MESSAGE,
+  canManageTournaments,
   isHostAccount,
   isHostSignup,
 } from '../netlify/functions/_host-auth.mjs';
@@ -43,6 +44,10 @@ test('host allowlist identifies the admin account without treating ordinary play
     process.env.TOURNAMENT_HOST_ACCOUNT_IDS = 'acct-host';
     process.env.TOURNAMENT_HOST_ACCOUNT_EMAILS = 'host@example.com';
 
+    const pending = { id: 'acct-new', email: 'host@example.com', emailVerified: false };
+    assert.equal(isHostAccount(pending), true);
+    assert.equal(canManageTournaments(pending), false);
+    assert.equal(canManageTournaments({ ...pending, emailVerified:true }), true);
     assert.equal(isHostAccount({ id: 'acct-host', email: 'not-the-email@example.com' }), true);
     assert.equal(isHostAccount({ id: 'acct-player', email: 'host@example.com' }), true);
     assert.equal(isHostAccount({ id: 'acct-player', email: 'player@example.com' }), false);

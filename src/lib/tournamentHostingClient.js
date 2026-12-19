@@ -539,6 +539,22 @@ export async function resetTournamentSettings({ token, slug }) {
   return result;
 }
 
+export async function venueRosterRequest(slug, admin, payload, token, expectedPlayer) {
+  const endpoint = admin ? ROSTER_ENDPOINT : SIGNUP_ENDPOINT;
+  const response = await fetch(endpoint + '?slug=' + encodeURIComponent(slug), {
+    credentials: 'include', cache: 'no-store', headers: adminHeaders(token, {
+      'Content-Type': 'application/json',
+      ...(expectedPlayer && !admin ? { 'X-Venue-Account': expectedPlayer } : {}),
+    }),
+    method: payload ? 'POST' : 'GET',
+    body: payload ? JSON.stringify({ ...payload, tournamentSlug: slug, requestId: globalThis.crypto.randomUUID() }) : undefined,
+  });
+  if (response.ok && payload?.action === 'export-csv') return response.blob();
+  const data = await readJsonResponse(response);
+  if (!response.ok) throw new Error(data.error || 'Roster unavailable.');
+  return admin ? data.rosters[0] : data;
+}
+
 export async function fetchTournamentRoster({ token, slug }) {
   const query = slug ? `?slug=${encodeURIComponent(slug)}` : '';
   const response = await fetch(`${ROSTER_ENDPOINT}${query}`, {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -406,4 +407,21 @@ test('account reset route accepts reset mode and reads credentials only from the
   assert.deepEqual(recovery, { email, token: resetToken });
   assert.equal(url.searchParams.has('email'), false);
   assert.equal(url.searchParams.has('token'), false);
+});
+
+test('account creation keeps verification provider failures private and the account unverified', async () => {
+  const { createAccount } = await import('../netlify/functions/player-account.mjs');
+  const password = randomUUID();
+  const result = await createAccount({email:'pending@example.invalid',username:'Player901',
+    password, confirmPassword:password},{
+    getAccountByEmail:async () => null, reservePlayerUsername:async () => {}, saveAccount:async () => {},
+    createSession:async () => ({id:'synthetic'}), verifiedEmailsRequired:() => true,
+    emailProviderConfigured:() => true, issuePlayerEmailCode:async () => { throw Error('provider diagnostic'); },
+  });
+  const value = JSON.parse(result.body);
+  assert.equal(result.statusCode,201);
+  assert.equal(value.account.emailVerified,false);
+  assert.equal(value.verificationDelivery.ok,false);
+  assert.doesNotMatch(result.body,/provider diagnostic/);
+  assert.match(result.headers['Cache-Control'],/no-store/);
 });

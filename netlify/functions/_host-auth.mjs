@@ -62,6 +62,12 @@ export function hasHostAllowlist() {
   return allowlist.accountIds.length > 0 || allowlist.emails.length > 0;
 }
 
+// Reserve host identities from play even while verification is pending.
+// An allowlist match alone does not establish control of a new account.
+export function canManageTournaments(account) {
+  return isHostAccount(account) && account.emailVerified !== false;
+}
+
 export async function requireTournamentAdmin(event) {
   const adminToken = getAdminToken();
   const bearerToken = getBearerToken(event);
@@ -72,7 +78,7 @@ export async function requireTournamentAdmin(event) {
 
   const account = await getAccountFromEvent(event);
 
-  if (isHostAccount(account)) {
+  if (canManageTournaments(account)) {
     return { ok: true, method: 'account', account };
   }
 
