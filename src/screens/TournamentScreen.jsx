@@ -1,3 +1,4 @@
+import { watchRegistration, signalRegistration } from '../lib/registrationChanges.js';
 import { useEffect, useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
@@ -432,23 +433,17 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
   const [withdrawn, setWithdrawn] = useState(null);
   useEffect(() => {
     if (slug?.startsWith('venue-r2-') || Platform.OS !== 'web') return;
-    const sync = event => {
-      if (event.key !== 'hub-roster-change' || event.newValue !== slug) return;
+    return watchRegistration(slug, () => {
       setReceipt(null);
       setWithdrawn(null);
       setRefreshId(n => n + 1);
-    };
-    globalThis.addEventListener?.('storage', sync);
-    return () => globalThis.removeEventListener?.('storage', sync);
+    });
   }, [slug]);
 
   function registrationChanged() {
     // Invalidate in-flight reads here and refresh other tabs without storing account data.
     refresh();
-    try {
-      globalThis.localStorage?.setItem('hub-roster-change', slug);
-      globalThis.localStorage?.removeItem('hub-roster-change');
-    } catch { /* The existing visibility poller also reconciles these pages. */ }
+    signalRegistration(slug);
   }
   const refresh = () => setRefreshId(n => n + 1);
   const [activeTab, setActiveTab] = useState('play');

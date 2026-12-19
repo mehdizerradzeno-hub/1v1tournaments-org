@@ -1,3 +1,4 @@
+import { watchRegistration } from '../lib/registrationChanges.js';
 import { useEffect, useRef, useState } from 'react';
 import { fetchSignupSummary } from '../lib/tournamentHostingClient.js';
 import { useRouter } from 'expo-router';
@@ -69,19 +70,18 @@ function ScheduleItem({ event, now, feed }) {
     };
     const sync = e => {
       if (e.persisted) load();
-      if (e.key === 'hub-roster-change' && e.newValue === event.slug) load(true);
     };
     const observer = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       if (visible) load();
     });
     observer.observe(item.current);
-    window.addEventListener('storage', sync);
+    const unsubscribe = watchRegistration(event.slug, () => load(true));
     window.addEventListener('pageshow', sync);
     return () => {
       version++;
       observer.disconnect();
-      window.removeEventListener('storage', sync);
+      unsubscribe();
       window.removeEventListener('pageshow', sync);
     };
   }, [event.slug, event.status, event.gameSlug, feed]);
