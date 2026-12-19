@@ -1,4 +1,5 @@
-import { connectLambda } from '@netlify/blobs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
+import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
 
 import { requireTournamentAdmin } from './_host-auth.mjs';
 import {
@@ -25,11 +26,7 @@ function json(statusCode, body) {
   };
 }
 
-export async function handler(event) {
-  if (event.blobs) {
-    connectLambda(event);
-  }
-
+export async function handleTournamentSettingsEvent(event) {
   if (event.httpMethod === 'OPTIONS') {
     return json(204, {});
   }
@@ -42,6 +39,7 @@ export async function handler(event) {
     }
 
     try {
+      if (!await mayViewSlug(event, requestedSlug)) return hiddenTournament();
       return json(200, {
         ok: true,
         tournamentSlug: requestedSlug,
@@ -74,6 +72,9 @@ export async function handler(event) {
   const tournamentSlug = cleanText(requestedSlug || payload.tournamentSlug);
 
   try {
+    if ([tournamentSlug, payload.settings?.tournamentSlug, payload.tournamentSlug].some(value => cleanText(value).startsWith('venue-r2-'))) {
+      return json(409, { error: 'Venue registration is controlled from the event desk.' });
+    }
     if (payload.action === 'reset') {
       await deleteTournamentSettings(tournamentSlug);
 
@@ -103,4 +104,8 @@ export async function handler(event) {
     console.error('Tournament settings save failed', error);
     return json(500, { error: 'Tournament settings storage is not available yet.' });
   }
+}
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleTournamentSettingsEvent);
 }

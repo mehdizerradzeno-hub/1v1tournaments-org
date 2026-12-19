@@ -1,6 +1,9 @@
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
+import { venueRequest } from './_tournament-roster.mjs';
+import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
-import { connectLambda, getStore } from '@netlify/blobs';
+import { getStore } from '@netlify/blobs';
 
 import {
   accountCanonicalId,
@@ -30,6 +33,7 @@ const headers = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Origin': '*',
+  'Cache-Control': 'private, no-store',
   'Content-Type': 'application/json',
 };
 
@@ -207,12 +211,8 @@ function tournamentStartedMessage(dateValue) {
     : '';
 }
 
-export async function handler(event, dependencies = {}) {
+export async function handleTournamentSignupEvent(event, dependencies = {}) {
   const resolveAccount = dependencies.getAccountFromEvent || getAccountFromEvent;
-  if (event.blobs) {
-    connectLambda(event);
-  }
-
   if (event.httpMethod === 'OPTIONS') {
     return json(204, {});
   }
@@ -224,7 +224,9 @@ export async function handler(event, dependencies = {}) {
       return json(400, { error: 'Choose a tournament before loading signups.' });
     }
 
+    if (tournamentSlug.startsWith('venue-r2-')) return venueRequest(event, tournamentSlug, null, false);
     try {
+      if (!await mayViewSlug(event, tournamentSlug)) return hiddenTournament();
       const store = getSignupStore();
       let account = null;
 
@@ -267,6 +269,7 @@ export async function handler(event, dependencies = {}) {
     });
   }
 
+  if (tournamentSlug.startsWith('venue-r2-')) return venueRequest(event, tournamentSlug, payload, false);
   let account;
 
   try {
@@ -314,6 +317,8 @@ export async function handler(event, dependencies = {}) {
   }
 
   try {
+    if (!await mayViewSlug(event, tournamentSlug, account)) return hiddenTournament();
+    if (payload.action || payload.category) return json(400, { error: 'Choose a venue event for roster changes.' });
     if (await isHostedTournamentDeleted(tournamentSlug)) {
       return json(410, {
         error: 'This tournament has been deleted and no longer accepts registration.',
@@ -429,4 +434,8 @@ export async function handler(event, dependencies = {}) {
     console.error('Tournament signup failed', error);
     return json(500, { error: 'Signup storage is not available yet.' });
   }
+}
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleTournamentSignupEvent);
 }

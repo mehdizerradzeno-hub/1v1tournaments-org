@@ -1,3 +1,4 @@
+import { assignedPilotSeat, privateAssignmentBracket, currentEvent, isPrivateEvent, privateMember, accountMayView, hiddenTournament } from './_tournament-access.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
@@ -257,6 +258,8 @@ export async function issueTournamentMatchTicket(event, payload, dependencies = 
     return json(400, { error: 'Choose a valid tournament match before opening the game.' });
   }
 
+  const tournament = await (dependencies.currentEvent || currentEvent)(tournamentSlug, dependencies.storeFor);
+  if (!accountMayView(tournament, account) && tournament?.gameSlug !== 'euchre') return hiddenTournament();
   if (await (dependencies.isHostedTournamentDeleted || isHostedTournamentDeleted)(tournamentSlug)) {
     return json(410, {
       error: 'This tournament has been deleted and cannot issue new Play Match access.',
@@ -264,8 +267,11 @@ export async function issueTournamentMatchTicket(event, payload, dependencies = 
     });
   }
 
-  const bracket = await (dependencies.loadBracket || loadBracket)(tournamentSlug);
+  const bracket = await (dependencies.loadBracket || (isPrivateEvent(tournament) ? privateAssignmentBracket : loadBracket))(tournamentSlug);
   const matchLookup = findMatch(bracket, matchId);
+  if (!accountMayView(tournament, account) && !assignedPilotSeat(tournament, matchLookup?.match, account)) {
+    return hiddenTournament();
+  }
 
   if (!bracket || !matchLookup) {
     return json(404, { error: 'That match was not found in this bracket.' });
@@ -397,6 +403,9 @@ async function verifyTicket(payload, dependencies) {
     return json(401, { error: 'This match ticket was not found. Open the match from 1v1 Tournaments again.' });
   }
 
+  // A previously issued ticket must stop working when the event grant is revoked.
+  const tournament = await (dependencies.currentEvent || currentEvent)(record.tournamentSlug, dependencies.storeFor);
+
   // A ticket may be verified without a live Hub session. Re-check the
   // immutable ticket identity so an older host-issued ticket cannot bypass
   // the player-admission boundary after host approval is configured.
@@ -409,8 +418,12 @@ async function verifyTicket(payload, dependencies) {
 
   assertTournamentMatchNotRevoked(await (dependencies.loadTournamentMatchRevocation || loadTournamentMatchRevocation)(record.matchId));
 
-  const bracket = await (dependencies.loadBracket || loadBracket)(record.tournamentSlug);
+  const bracket = await (dependencies.loadBracket || (isPrivateEvent(tournament) ? privateAssignmentBracket : loadBracket))(record.tournamentSlug);
   const matchLookup = findMatch(bracket, record.matchId);
+  if (isPrivateEvent(tournament) && !privateMember(record.tournamentSlug, record.canonicalAccountId || record.accountId)
+    && !assignedPilotSeat(tournament, matchLookup?.match, { id:record.accountId, canonicalAccountId:record.canonicalAccountId })) {
+    return hiddenTournament();
+  }
 
   if (!bracket || !matchLookup) {
     return json(404, { error: 'That match was not found in this bracket.' });
@@ -474,7 +487,7 @@ export async function handleTournamentMatchAccessEvent(event, dependencies = {})
 
   try {
     if (payload.action === 'issue-ticket') {
-      return issueTournamentMatchTicket(event, payload, dependencies);
+      return await issueTournamentMatchTicket(event, payload, dependencies);
     }
 
     if (payload.action === 'verify-ticket') {

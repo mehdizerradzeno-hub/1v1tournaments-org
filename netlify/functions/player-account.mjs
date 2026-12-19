@@ -1,3 +1,4 @@
+import { redactVenueAccount } from './_tournament-roster.mjs';
 import { randomUUID } from 'node:crypto';
 
 import { connectLambda } from '@netlify/blobs';
@@ -26,7 +27,7 @@ import {
   verifyPassword,
   withCookie,
 } from './_account-utils.mjs';
-import { isHostAccount } from './_host-auth.mjs';
+import { canManageTournaments } from './_host-auth.mjs';
 import { deleteCanonicalAccountFootprint } from './_account-deletion.mjs';
 import { hubFriendsEnabled } from './_friends-authority.mjs';
 import { deleteFriendsForAccount as deleteDurableFriendsForAccount } from './_friends-production-authority.mjs';
@@ -45,6 +46,7 @@ import {
 } from './_optional-analytics-preferences.mjs';
 
 const headers = {
+  'Cache-Control': 'private, no-store',
   'Access-Control-Allow-Headers': 'Content-Type',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Origin': '*',
@@ -99,7 +101,7 @@ function publicPlayerAccount(account) {
 
   return {
     ...publicProfile,
-    hostApproved: isHostAccount(account),
+    hostApproved: canManageTournaments(account),
   };
 }
 
@@ -192,7 +194,7 @@ export async function createAccount(payload, options = {}) {
       playerName: account.playerName,
       purpose: 'verify-email',
       canonicalAccountId: accountCanonicalId(account),
-    }).catch((error) => ({ error: error.message, ok: false }));
+    }).catch(() => ({ error: 'Verification email could not be sent. Request another code.', ok: false }));
   }
 
   return withCookie(json(201, {
@@ -296,7 +298,7 @@ export async function loginAccount(payload, options = {}) {
 }
 
 async function logoutAccount(event) {
-  await deleteSession(getSessionId(event));
+  await deleteSession(getSessionId(event), { revoke: true });
 
   return withCookie(json(200, { ok: true, account: null }), clearSessionCookie());
 }
@@ -330,6 +332,7 @@ export async function deleteAccount(event, payload, options = {}) {
 
   const cleanup = await cleanupAccount(account, {
     ...options,
+    redactVenueAccount: options.redactVenueAccount || redactVenueAccount,
     ...(deleteFriends ? { deleteFriendsForAccount: deleteFriends } : {}),
   });
 
@@ -585,7 +588,7 @@ export async function handler(event) {
     }
 
     if (payload.action === 'delete-account') {
-      return deleteAccount(event, payload);
+      return await deleteAccount(event, payload);
     }
 
     if (payload.action === 'set-optional-analytics') {

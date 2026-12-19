@@ -16,7 +16,7 @@ import {
   validateGameAuthorizationCaller,
 } from '../netlify/functions/_shared-account-utils.mjs';
 import { handleSharedAccountRequest } from '../netlify/functions/shared-account.mjs';
-import { handler as tournamentSignup } from '../netlify/functions/tournament-signup.mjs';
+import { handleTournamentSignupEvent as tournamentSignup } from '../netlify/functions/tournament-signup.mjs';
 import { accountEmailVerificationStatus } from '../src/lib/accountConnect.js';
 
 class MemoryStore {

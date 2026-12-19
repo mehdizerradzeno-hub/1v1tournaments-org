@@ -1,3 +1,4 @@
+import VenueScreen from './VenueScreen.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocalSearchParams } from 'expo-router';
 import { Alert, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -342,6 +343,9 @@ export default function AdminScreen() {
   const [eventGameSlug, setEventGameSlug] = useState(() => initialEventGameSlug);
   const [eventSummary, setEventSummary] = useState(() => startsNewPrivateEvent ? getDefaultTournamentSummary(initialEventGameSlug) : siteData.tournaments[0]?.detail || siteData.tournaments[0]?.summary || '');
   const [eventMode, setEventMode] = useState(() => siteData.tournaments[0]?.mode || 'single-elimination');
+  const [venueMode, setVenueMode] = useState(false);
+  const [privateVenue, setPrivateVenue] = useState(false);
+  const [backupCap, setBackupCap] = useState('0');
   const [eventRosterCap, setEventRosterCap] = useState(() => String(siteData.tournaments[0]?.rosterCap || 8));
   const [eventMinimumPlayers, setEventMinimumPlayers] = useState(() => String(siteData.tournaments[0]?.minimumPlayers || 2));
   const [eventSaving, setEventSaving] = useState(false);
@@ -672,6 +676,9 @@ export default function AdminScreen() {
     setEventGameSlug(nextGameSlug);
     setEventSummary(getDefaultTournamentSummary(nextGameSlug));
     setEventMode('single-elimination');
+    setVenueMode(false);
+    setPrivateVenue(false);
+    setBackupCap('0');
     setEventRosterCap('8');
     setEventMinimumPlayers('2');
     setEventRepeatMode('none');
@@ -1124,7 +1131,8 @@ export default function AdminScreen() {
   async function handleSaveTournamentEvent() {
     const token = rosterToken.trim();
     const title = eventTitle.trim();
-    const slug = slugifyTournamentTitle(eventSlug || title);
+    const venue = isCreatingNewEvent && venueMode && eventGameSlug === 'spades';
+    const slug = slugifyTournamentTitle((venue ? 'venue-r2-' : '') + (eventSlug || title));
 
     if (!hasHostCredential) {
       setEventFeedback('', 'Sign in with a host-approved account or enter the fallback token before saving a tournament.');
@@ -1183,15 +1191,16 @@ export default function AdminScreen() {
       status: 'upcoming',
       links: [],
       ...(isCreatingNewEvent ? getNewHostedEventDiscovery(eventGameSlug) : {}),
+      ...(venue && privateVenue ? { visibility:'private', publicDiscovery:false } : {}),
     });
 
     try {
       const eventResult = await saveTournamentEvent({
         create: isCreatingNewEvent,
         token,
-        tournament: tournamentPayload,
+        tournament: venue ? { ...tournamentPayload, backupCapacity: Number(backupCap) } : tournamentPayload,
       });
-      const settingsResult = await saveTournamentSettings({
+      const settingsResult = venue ? {} : await saveTournamentSettings({
         token,
         slug: tournamentPayload.slug,
         settings: {
@@ -1214,7 +1223,7 @@ export default function AdminScreen() {
       applyEventFields(savedTournament);
       applyScheduleFields(savedTournament, settingsResult.settings || null);
       setEventFeedback(
-        `${savedTournament.title} is saved and ${savedTournament.publicDiscovery === false ? 'unlisted' : 'public'}.`,
+        `${savedTournament.title} is saved and ${savedTournament.visibility === 'private' ? 'private' : savedTournament.publicDiscovery === false ? 'unlisted' : 'public'}.`,
         '',
       );
       setScheduleFeedback('Schedule and registration settings saved for this event.', '');
@@ -1588,6 +1597,22 @@ export default function AdminScreen() {
               </View>
             </View>
 
+            {isCreatingNewEvent && eventGameSlug === 'spades' && eventRepeatMode === 'none' ? (
+              <View style={styles.fieldGroup}>
+                <ActionButton variant={venueMode ? 'primary' : 'secondary'} onPress={() => setVenueMode(!venueMode)}>
+                  {venueMode ? 'Venue check-in enabled' : 'Enable venue check-in'}
+                </ActionButton>
+                {venueMode ? <>
+                  <Text style={styles.metaText}>One-off single elimination • open registration • manual game entry. Schedule is fixed once saved.</Text>
+                  <ActionButton variant={privateVenue ? 'primary' : 'secondary'} onPress={() => setPrivateVenue(!privateVenue)}>
+                    {privateVenue ? 'Private venue enabled' : 'Make venue private'}
+                  </ActionButton>
+                  {privateVenue && <Text style={styles.metaText}>Only organizers and verified accounts on the server’s event list can open this event. A QR code alone does not grant access.</Text>}
+                  <Text style={styles.fieldLabel}>Backup capacity</Text>
+                  <TextInput inputMode="numeric" style={styles.input} value={backupCap} onChangeText={setBackupCap} />
+                </> : null}
+              </View>
+            ) : null}
             <View style={styles.fieldGroup}>
               <Text style={styles.fieldLabel}>Public event summary</Text>
               <TextInput
@@ -2970,6 +2995,10 @@ export default function AdminScreen() {
         </Surface>
       </Section>
     );
+  }
+
+  if (hasHostCredential && !isCreatingNewEvent && selectedTournament?.venueRoster && selectedTournament.slug === rosterSlug) {
+    return <VenueScreen key={rosterSlug} event={selectedTournament} admin token={rosterToken.trim()} onExit={() => handleNewTournamentDraft('spades')} />;
   }
 
   const actions = [

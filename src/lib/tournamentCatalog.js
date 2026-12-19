@@ -269,6 +269,7 @@ export function createTournamentRecord(payload = {}) {
 
   return {
     slug,
+    ...(payload.venueRoster && slug.startsWith('venue-r2-') ? { venueRoster: true, backupCapacity: payload.backupCapacity } : {}),
     gameSlug,
     title,
     badge: cleanShortText(payload.badge, 'Host event'),

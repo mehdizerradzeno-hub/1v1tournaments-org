@@ -602,6 +602,7 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
             {tournamentLookup.loading ? 'Loading tournament…' : <>
               <h2>{tournamentLookup.error ? 'Unable to load this tournament' : 'Tournament not found'}</h2>
               {tournamentLookup.error && <button className="pv-link" onClick={refresh}>Try again</button>}
+              <a className="pv-link" href={buildTournamentAccountPath('/check-in/' + slug, 'signin')}>Sign in with an invited account</a>
               <a className="pv-link" href="/tournaments">All tournaments</a>
             </>}
           </div>
@@ -642,6 +643,13 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
     );
   }
 
+  // Keep the production inline account flow and QR link. Only hand off
+  // to the venue controls once the account has finished setup.
+  const venueAccount = playerStatus.data?.account;
+  if (tournament.venueRoster && venueAccount && (venueAccount.hostApproved
+    || (!venueAccount.usernameRequired && venueAccount.emailVerified !== false))) {
+    return <CheckInScreen key={slug + venueAccount.id} slug={slug} initialAccountMode={initialAccountMode} />;
+  }
   const visibleTournament = liveTournament || tournament;
   const game = getGameBySlug(visibleTournament.gameSlug);
   const presentationGame = getPublicGamePresentation(visibleTournament.gameSlug);

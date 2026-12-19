@@ -594,6 +594,10 @@ export async function deleteSession(sessionToken, options = {}) {
   const sessionId = signedSession?.sessionId || sessionToken;
 
   const sessionStore = options.store || getStoreWithFallback('player-sessions');
+  if (options.revoke && signedSession) {
+    // A missing record can mean propagation lag. A signed-out session must be unambiguous.
+    await sessionStore.setJSON('revoked/' + sessionKey(sessionId), { expiresAt: signedSession.expiresAt });
+  }
   await sessionStore.delete(sessionKey(sessionId));
 }
 
@@ -619,6 +623,7 @@ export async function getAccountFromEvent(event, options = {}) {
   const signedSession = parseSignedSessionToken(sessionToken);
   const sessionId = signedSession?.sessionId || sessionToken;
   const sessionStore = options.sessionStore || getStoreWithFallback('player-sessions');
+  if (signedSession && await sessionStore.get('revoked/' + sessionKey(sessionId), { type: 'json' })) return null;
   const storedSession = await getJsonWithRetry(sessionStore, sessionKey(sessionId));
   let session = storedSession;
   const signedSessionCreatedAt = new Date(signedSession?.sessionCreatedAt).getTime();

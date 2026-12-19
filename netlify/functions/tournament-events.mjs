@@ -1,6 +1,8 @@
-import { connectLambda } from '@netlify/blobs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
+import { hiddenTournament, mayViewEvent } from './_tournament-access.mjs';
+import { venueDirectory } from './_tournament-roster.mjs';
 
-import { accountCanonicalId, cleanText } from './_account-utils.mjs';
+import { accountCanonicalId, cleanText, getStoreWithFallback } from './_account-utils.mjs';
 import { siteData } from '../../src/lib/siteData.js';
 import { requireTournamentAdmin } from './_host-auth.mjs';
 import { EuchreLeagueError } from '../../src/lib/euchreLeagueSeason.js';
@@ -32,11 +34,7 @@ function json(statusCode, body) {
   };
 }
 
-export async function handler(event) {
-  if (event.blobs) {
-    connectLambda(event);
-  }
-
+export async function handleTournamentEventsEvent(event) {
   if (event.httpMethod === 'OPTIONS') {
     return json(204, {});
   }
@@ -45,8 +43,11 @@ export async function handler(event) {
 
   if (event.httpMethod === 'GET') {
     try {
+      const store = getStoreWithFallback('tournament-events', { consistency:'strong' });
       if (requestedSlug) {
-        const tournament = await loadHostedTournament(requestedSlug);
+        const raw = await loadHostedTournament(requestedSlug, { store });
+        if (!await mayViewEvent(event, raw)) return hiddenTournament();
+        const [tournament] = raw ? await venueDirectory([raw]) : [];
 
         if (!tournament) {
           return json(404, { error: 'That hosted tournament was not found.' });
@@ -69,13 +70,13 @@ export async function handler(event) {
         return json(200, {
           ok: true,
           hostAuth: adminCheck.method,
-          tournaments: await listHostedTournaments(),
+          tournaments: await venueDirectory(await listHostedTournaments()),
         });
       }
 
       return json(200, {
         ok: true,
-        tournaments: await listPublicHostedTournaments(),
+        tournaments: await venueDirectory(await listPublicHostedTournaments({ store })),
       });
     } catch (error) {
       console.error('Tournament events load failed', error);
@@ -112,6 +113,7 @@ export async function handler(event) {
       return json(400, { error: 'Choose a tournament before deleting it.' });
     }
 
+    if (tournamentSlug.startsWith('venue-r2-')) return json(409, { error: 'Venue records are retained.' });
     try {
       const deletion = await deleteHostedTournament(tournamentSlug, {
         deletedBy: accountCanonicalId(adminCheck.account) || adminCheck.method,
@@ -134,7 +136,7 @@ export async function handler(event) {
         hostAuth: adminCheck.method,
         tournament: deletion.tournament,
         tournamentSlug,
-        tournaments: await listHostedTournaments(),
+        tournaments: await venueDirectory(await listHostedTournaments()),
       });
     } catch (error) {
       if (error instanceof EuchreLeagueError) return json(error.statusCode, { error: error.message, code: error.code });
@@ -150,6 +152,16 @@ export async function handler(event) {
   }
 
   try {
+    if (tournament.slug.startsWith('venue-r2-')) {
+      const backupCapacity = payload.tournament?.backupCapacity;
+      if (payload.action !== 'create' || !Number.isInteger(backupCapacity) || backupCapacity < 0 || backupCapacity > 128
+        || tournament.gameSlug !== 'spades' || tournament.mode !== 'single-elimination' || tournament.seriesId
+        || tournament.registrationStatus !== 'open' || tournament.status !== 'upcoming'
+        || tournament.competitionMeta.competitionMode !== 'tournament') {
+        return json(409, { error: 'Venue mode requires a new, open, single-elimination Spades event with 0–128 backups.' });
+      }
+      Object.assign(tournament, { venueRoster: true, backupCapacity });
+    }
     assertManualTournamentMutationAllowed(tournament);
     if (payload.action === 'create') {
       const creation = await createHostedTournament(tournament, adminCheck.account);
@@ -162,7 +174,7 @@ export async function handler(event) {
         ok: true,
         hostAuth: adminCheck.method,
         tournament: creation.tournament,
-        tournaments: await listHostedTournaments(),
+        tournaments: await venueDirectory(await listHostedTournaments()),
       });
     }
 
@@ -190,11 +202,15 @@ export async function handler(event) {
       ok: true,
       hostAuth: adminCheck.method,
       tournament: savedTournament,
-      tournaments: await listHostedTournaments(),
+      tournaments: await venueDirectory(await listHostedTournaments()),
     });
   } catch (error) {
     if (error instanceof EuchreLeagueError) return json(error.statusCode, { error: error.message, code: error.code });
     console.error('Tournament event save failed', error);
     return json(500, { error: 'Tournament event storage is not available yet.' });
   }
+}
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleTournamentEventsEvent);
 }

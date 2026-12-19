@@ -162,6 +162,14 @@ test('ready-match discovery includes only the signed-in player’s private Euchr
   }]);
   assert.equal(JSON.stringify(matches).includes('Blake'), false);
   assert.equal(JSON.stringify(matches).includes('private.example'), false);
+
+  // A reused email can match a historical signup but cannot authorize its assigned seat.
+  const newAccount = { id: 'new-id', canonicalAccountId: 'new-id', email: account.email };
+  assert.deepEqual(await findReadyEuchreAssignments(newAccount, {
+    events: [events[0]],
+    loadBracket: async () => readyBracket,
+    loadSignups: async () => [{ ...ownSignup, contactEmail: account.email }],
+  }), []);
 });
 
 test('ready-match discovery reveals nothing without an authenticated account', async () => {

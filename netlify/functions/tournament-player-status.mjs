@@ -1,4 +1,6 @@
-import { connectLambda } from '@netlify/blobs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
+import { assignedPilotSeat, hiddenTournament, isPrivateEvent, mayViewSlug } from './_tournament-access.mjs';
+import { venueRequest } from './_tournament-roster.mjs';
 
 import {
   cleanEmail,
@@ -178,7 +180,7 @@ export async function loadTournamentSignups(tournamentSlug, options = {}) {
 }
 
 async function loadBracket(tournamentSlug) {
-  const store = getStoreWithFallback('tournament-brackets');
+  const store = getStoreWithFallback('tournament-brackets', { consistency: 'strong' });
   return store.get(`${tournamentSlug}.json`, { type: 'json' });
 }
 
@@ -209,7 +211,9 @@ function signupMatchesAccount(signup, account) {
 export async function findReadyEuchreAssignments(account, options = {}) {
   if (!account) return [];
 
-  const events = options.events || await listHostedTournaments();
+  const events = options.events || await listHostedTournaments({
+    store: getStoreWithFallback('tournament-events', { consistency: 'strong' }),
+  });
   const loadSignups = options.loadSignups || loadTournamentSignups;
   const loadEventBracket = options.loadBracket || loadBracket;
   const candidates = events.filter((event) => (
@@ -231,6 +235,10 @@ export async function findReadyEuchreAssignments(account, options = {}) {
       const currentMatch = findPlayerMatchStatus(bracket, signup).currentMatch;
 
       if (!currentMatch) return null;
+      if (isPrivateEvent(event)) {
+        const assigned = bracket?.rounds?.flatMap(r => r.matches || []).find(m => m.id === currentMatch.id);
+        if (!assignedPilotSeat(event, assigned, account)) return null;
+      }
 
       return {
         event: {
@@ -336,11 +344,7 @@ function statusLabel(nextStep) {
   }
 }
 
-export async function handler(event) {
-  if (event.blobs) {
-    connectLambda(event);
-  }
-
+export async function handleTournamentPlayerStatusEvent(event) {
   if (event.httpMethod === 'OPTIONS') {
     return json(204, {});
   }
@@ -393,6 +397,7 @@ export async function handler(event) {
 
   try {
     const account = await getAccountFromEvent(event);
+    if (!await mayViewSlug(event, tournamentSlug, account)) return hiddenTournament();
 
     if (!account) {
       return json(200, {
@@ -429,6 +434,17 @@ export async function handler(event) {
       });
     }
 
+    if (tournamentSlug.startsWith('venue-r2-')) {
+      const response = await venueRequest(event, tournamentSlug, null, false, { account: () => account });
+      if (response.statusCode !== 200) return response;
+      const summary = JSON.parse(response.body);
+      const signup = summary.signups.find(row => row.currentPlayer) || null;
+      return json(200, { ok: true, tournamentSlug, account: publicAccount(account), signup,
+        participantCount: summary.participant, bracketStatus: null, currentMatch: null,
+        nextStep: signup ? 'venue-check-in' : 'sign-up', statusLabel: signup
+          ? signup.category + ' · ' + signup.attendance : 'View venue registration.' });
+    }
+
     const [signups, bracket] = await Promise.all([
       loadTournamentSignups(tournamentSlug),
       loadBracket(tournamentSlug),
@@ -452,4 +468,8 @@ export async function handler(event) {
     console.error('Tournament player status failed', error);
     return json(500, { error: 'Player tournament status is not available yet.' });
   }
+}
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleTournamentPlayerStatusEvent);
 }

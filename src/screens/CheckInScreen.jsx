@@ -1,3 +1,4 @@
+import VenueScreen from './VenueScreen.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -923,6 +924,14 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
     );
   }
 
+  if (tournament.venueRoster && !embedded) return (
+    <VenueScreen key={slug + (account?.id || '')} event={tournament} account={account}
+      verification={{
+        code: verificationCode, setCode: setVerificationCode, busy: verificationSubmitting,
+        submit: handleVerifyEmail, resend: handleRequestEmailVerification,
+        error: accountError, message: accountMessage, loading: accountLoading,
+      }} />
+  );
   const visibleTournament = liveTournament || tournament;
   const game = getGameBySlug(visibleTournament.gameSlug);
   const gameName = getTournamentGameName(visibleTournament.gameSlug);

@@ -1,3 +1,4 @@
+import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
 import { getStore } from '@netlify/blobs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
@@ -627,7 +628,7 @@ async function loadTournamentSignups(tournamentSlug) {
   const { blobs } = await store.list({ prefix: `${tournamentSlug}/` });
   const signups = await Promise.all(blobs.map((blob) => store.get(blob.key, { type: 'json' })));
 
-  return signups.filter((signup) => signup && !isHostSignup(signup));
+  return signups.filter((signup) => signup && !isHostSignup(signup) && signup.category !== 'backup' && !['withdrawn', 'removed', 'absent'].includes(signup.status));
 }
 
 function publicBracketPlayer(player) {
@@ -1075,6 +1076,7 @@ export async function handleTournamentBracketEvent(event) {
     }
 
     try {
+      if (!await mayViewSlug(event, tournamentSlug)) return hiddenTournament();
       const bracket = await loadBracket(tournamentSlug);
 
       if (requestedMatchId) {
@@ -1113,6 +1115,7 @@ export async function handleTournamentBracketEvent(event) {
   }
 
   try {
+    if (tournamentSlug.startsWith('venue-r2-')) return json(409, { error: 'Venue events use manual competition entry.' });
     if (payload.action === 'generate') {
       const adminCheck = await requireAdmin(event);
 

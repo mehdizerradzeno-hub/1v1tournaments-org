@@ -365,6 +365,9 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
     ? await options.deleteFriendsForAccount({ canonicalAccountId: canonical })
     : null;
 
+  // Complete privacy cleanup before invalidating credentials. Repeated calls are safe.
+  if (options.redactVenueAccount) await options.redactVenueAccount(canonical);
+
   const identity = {
     email,
     ids: new Set([canonical, accountId].filter(Boolean)),

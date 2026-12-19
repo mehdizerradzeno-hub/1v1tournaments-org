@@ -81,7 +81,7 @@ export function PlayerLobby({ event, game, summary, status, bracket, bracketStat
   const data = status.data || {};
   const mine = receipt?.owner && receipt.owner === data.account?.id ? receipt : null;
   const roster = includeConfirmedSignup(summary.signups, data.signup || mine?.signup);
-  const count = Math.max(roster.length, summary.count, mine?.count || 0);
+  const count = event.venueRoster ? roster.filter(r => r.category === 'participant').length : Math.max(roster.length, summary.count, mine?.count || 0);
   const capacity = Number(event.rosterCap) || null;
   const champion = getPublicChampionLabel(bracket) || result?.winner;
   const closing = ['archived', 'cancelled', 'deleted', 'draft'].includes(event.status) || live || bracket;
@@ -108,6 +108,7 @@ export function PlayerLobby({ event, game, summary, status, bracket, bracketStat
         {event.location && <div className="pv-fact"><Icon name="pin"/>{event.location}</div>}
         <div className="pv-fact"><Icon name="players"/>
           {summary.loading || summary.error ? 'Roster pending' : count + (capacity ? ' / ' + capacity : '') + ' players'}
+          {event.venueRoster && <span>· {roster.filter(r => r.category === 'backup').length} / {event.backupCapacity} backups</span>}
           {event.format && <span>· {event.format.replaceAll('-', ' ')}</span>}
         </div>
       </div>

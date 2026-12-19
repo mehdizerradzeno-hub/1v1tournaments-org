@@ -1,9 +1,11 @@
+import { randomBytes } from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
 import {
   createSignedSessionToken,
+  deleteSession,
   deleteSessionsForAccount,
   getAccountFromEvent,
   isAccountDeleted,
@@ -266,4 +268,23 @@ test('deleted-account check occurs before signed-claims fallback', () => {
   assert.ok(deletionCheck >= 0);
   assert.ok(signedFallback >= 0);
   assert.ok(deletionCheck < signedFallback);
+});
+
+test('explicit logout blocks signed claims during propagation grace even if an old session reappears', async t => {
+  const previous = process.env.TOURNAMENT_SESSION_SECRET;
+  process.env.TOURNAMENT_SESSION_SECRET = randomBytes(32).toString('hex');
+  t.after(() => {
+    if (previous === undefined) delete process.env.TOURNAMENT_SESSION_SECRET;
+    else process.env.TOURNAMENT_SESSION_SECRET = previous;
+  });
+  const session = { id:'replay', accountId:account.id, accountEmail:account.email,
+    createdAt:new Date().toISOString(), expiresAt:new Date(Date.now() + 60000).toISOString() };
+  const token = createSignedSessionToken(session, account);
+  const store = new MemoryStore({ [sessionKey(session.id)]:session });
+  await deleteSession(token, { store, revoke:true });
+  assert.deepEqual(await store.get('revoked/' + sessionKey(session.id)), { expiresAt:session.expiresAt });
+  await store.setJSON(sessionKey(session.id),session);
+  const result = await getAccountFromEvent({ headers:{ cookie:'one_v_one_player_session=' + encodeURIComponent(token) } },
+    { sessionStore:store, accountStore:new MemoryStore(), deletionStore:new MemoryStore() });
+  assert.equal(result,null);
 });

@@ -78,6 +78,7 @@ function hydrateCompetitionContext(record = {}) {
 
   return {
     ...record,
+    ...(record?.venueRoster ? { updatedBy: record.updatedBy === 'token' ? 'token' : 'host' } : {}),
     gameSlug: normalizeTournamentGameSlug(record?.gameSlug),
     competitionMeta: normalizeCompetitionMeta(base),
   };
@@ -102,7 +103,7 @@ function tournamentForWrite(tournament, account, updatedAt) {
     ...tournament,
     competitionMeta: normalizeCompetitionMeta(tournament?.competitionMeta || tournament?.leagueMeta || {}),
     updatedAt,
-    updatedBy: account?.email || 'token',
+    updatedBy: tournament.venueRoster && account ? 'host' : account?.email || 'token',
   };
 }
 
@@ -342,7 +343,7 @@ export async function deleteHostedTournament(tournamentSlug, options = {}) {
 }
 
 export async function saveHostedTournament(tournament, account = null, options = {}) {
-  const store = options.store || getStoreWithFallback(STORE_NAME);
+  const store = options.store || getStoreWithFallback(STORE_NAME, { consistency: 'strong' });
   const updatedAt = options.updatedAt || new Date().toISOString();
   const existing = await store.get(eventKey(tournament?.slug), { type: 'json' });
   assertManualTournamentMutationAllowed(existing);
@@ -350,6 +351,9 @@ export async function saveHostedTournament(tournament, account = null, options =
   const existingRecurrence = existing?.recurrence || tournament?.recurrence;
   const nextTournament = tournamentForWrite({
     ...tournament,
+    // Schedule edits and series propagation must not publish an already private event.
+    ...(cleanText(existing?.visibility).toLowerCase() === 'private'
+      ? { visibility:'private', publicDiscovery:false } : {}),
     ...(existing?.seriesId ? {
       recurrence: {
         ...(existingRecurrence || {}),

@@ -44,7 +44,7 @@ export function TournamentInvite({ event, accepting }) {
       </div>
       <h2 id="pv-invite-name">{event.title}</h2>
       <img src={art.uri} alt={'QR code for ' + event.title} width="292" height="292"/>
-      <p>{accepting ? 'Scan with your phone camera, sign in and tap Join tournament.' : 'Open this tournament to check your match or see the bracket.'}</p>
+      <p>{event.venueRoster ? 'Open this event to view registration and check-in. Private events require an invited account.' : accepting ? 'Scan with your phone camera, sign in and tap Join tournament.' : 'Open this tournament to check your match or see the bracket.'}</p>
       <input aria-label="Tournament link" readOnly value={url} ref={input} onFocus={e => e.target.select()}/>
       <div className="pv-invite-actions">
         <button type="button" className="pv-secondary" onClick={copy}>Copy link</button>

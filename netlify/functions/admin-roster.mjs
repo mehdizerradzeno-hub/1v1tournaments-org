@@ -1,4 +1,6 @@
-import { connectLambda, getStore } from '@netlify/blobs';
+import { venueRequest } from './_tournament-roster.mjs';
+import { getStore } from '@netlify/blobs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
 import { requireTournamentAdmin } from './_host-auth.mjs';
 import {
@@ -142,11 +144,7 @@ async function safelyClearTournament(tournamentSlug, actor) {
   return { ...cleared, teardown, duplicate: false };
 }
 
-export async function handler(event) {
-  if (event.blobs) {
-    connectLambda(event);
-  }
-
+export async function handleAdminRosterEvent(event) {
   if (event.httpMethod === 'OPTIONS') {
     return json(204, {});
   }
@@ -155,13 +153,20 @@ export async function handler(event) {
     return json(405, { error: 'Use GET to load the admin roster or POST to clear a tournament.' });
   }
 
+  const requestedSlug = cleanSlug(event.queryStringParameters?.slug);
+  if (requestedSlug.startsWith('venue-r2-')) {
+    let command = null;
+    if (event.httpMethod === 'POST') {
+      try { command = JSON.parse(event.body) || {}; }
+      catch { return json(400, { error: 'Invalid roster request.' }); }
+    }
+    return venueRequest(event, requestedSlug, command, true);
+  }
   const adminCheck = await requireTournamentAdmin(event);
 
   if (adminCheck.error) {
     return json(adminCheck.error.statusCode, { error: adminCheck.error.message });
   }
-
-  const requestedSlug = cleanSlug(event.queryStringParameters?.slug);
 
   try {
     if (event.httpMethod === 'POST') {
@@ -175,6 +180,7 @@ export async function handler(event) {
 
       const tournamentSlug = cleanSlug(requestedSlug || payload.tournamentSlug);
 
+      if (tournamentSlug.startsWith('venue-r2-')) return json(409, { error: 'Use the venue roster controls.' });
       if (!['clear-tournament', 'teardown-tournament'].includes(payload.action)) {
         return json(400, { error: 'Choose a supported roster admin action.' });
       }
@@ -214,4 +220,8 @@ export async function handler(event) {
     console.error('Admin roster load failed', error);
     return json(500, { error: 'Roster storage is not available yet.' });
   }
+}
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleAdminRosterEvent);
 }
