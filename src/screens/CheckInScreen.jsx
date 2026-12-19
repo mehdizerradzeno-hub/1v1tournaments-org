@@ -1,3 +1,4 @@
+import RegistrationWithdrawal from '../components/RegistrationWithdrawal.jsx';
 import VenueScreen from './VenueScreen.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -501,6 +502,9 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
         if (active) {
           setTournamentSettings(result.settings || null);
           setSignupSummary({
+            canWithdraw: result.canWithdraw,
+            previousSignupId: result.previousSignupId,
+            full: result.full,
             count: result.signupCount || 0,
             signups: result.signups || [],
             loading: false,
@@ -556,6 +560,9 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
     }
     setSignup(result.signup);
     setSignupSummary((current) => ({
+      canWithdraw: result.summary?.canWithdraw,
+      previousSignupId: result.summary?.previousSignupId,
+      full: result.summary?.full,
       count: Math.max(
         Number.isFinite(Number(result.summary?.signupCount)) ? Number(result.summary.signupCount) : current.count + 1,
         includeConfirmedSignup(result.summary?.signups || current.signups || [], result.signup).length,
@@ -582,6 +589,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
       const result = await submitTournamentSignup({
         tournamentSlug: liveTournament.slug,
         tournamentDate: liveTournament.date,
+        previousSignupId: entry?.previousSignupId || signupSummary.previousSignupId,
         notes,
       });
 
@@ -602,6 +610,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
           const retriedResult = await submitTournamentSignup({
             tournamentSlug: liveTournament.slug,
             tournamentDate: liveTournament.date,
+            previousSignupId: entry?.previousSignupId || signupSummary.previousSignupId,
             notes,
           });
 
@@ -939,7 +948,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
   const checkIn = visibleTournament.checkIn;
   const formatDetails = getSignupFormatDetails(visibleTournament);
   const registrationMeta = getEffectiveRegistrationStatus(visibleTournament, { hasLiveBracket: Boolean(liveBracket) });
-  const registrationOpen = registrationMeta.value === 'open';
+  const registrationOpen = registrationMeta.value === 'open' && !signupSummary.full;
   const hostAccount = Boolean(account?.hostApproved);
   const accountNeedsVerification = account?.emailVerified === false;
   const accountNeedsUsername = Boolean(account && (account.usernameRequired || !account.playerHandle));
@@ -1121,6 +1130,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
               <ActionButton href="/admin/tournaments">Open Host controls</ActionButton>
             </View>
           ) : hasSignupConfirmation ? (
+            <>
             <SignupCompleteState
               account={account}
               accountMessage={accountMessage}
@@ -1134,6 +1144,15 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
               tournament={visibleTournament}
               tournamentPath={tournamentPath}
             />
+            {registrationOpen && signupSummary.canWithdraw && confirmedSignup.id && account && (
+              <RegistrationWithdrawal key={confirmedSignup.id} tournament={visibleTournament} signup={confirmedSignup}
+                onWithdrawn={({ summary }) => {
+                  setSignup(null);
+                  setSignupSummary({ ...summary, count: summary.signupCount, loading: false, error: '' });
+                  setAccountMessage('Registration withdrawn.');
+                }}/>
+            )}
+            </>
           ) : account ? (
             <>
               {arrivedFromSignInLink ? (
@@ -1620,9 +1639,7 @@ function isOwnSignup(signup, account, latestSignup) {
   if (signup.currentPlayer) return true;
   if (latestSignup?.id && signup.id === latestSignup.id) return true;
 
-  const accountName = String(account?.playerName || '').trim().toLowerCase();
-  const signupName = String(signup.playerName || '').trim().toLowerCase();
-  return Boolean(accountName && signupName && accountName === signupName);
+  return Boolean(account?.id && signup.accountId === account.id);
 }
 
 function SignupProgressStrip({ steps }) {

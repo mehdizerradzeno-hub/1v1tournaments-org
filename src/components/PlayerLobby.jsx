@@ -1,3 +1,4 @@
+import RegistrationWithdrawal from './RegistrationWithdrawal.jsx';
 import { useRef, useState } from 'react';
 import { entryState } from '../lib/playerEntry.js';
 import { issueTournamentMatchTicket } from '../lib/tournamentHostingClient.js';
@@ -36,7 +37,7 @@ function MatchLink({ slug, match, refresh }) {
   </>;
 }
 
-function PlayerAction({ event, stage, status, champion, signInPath, refresh, onJoined, onAccountChange, initialAccountMode, onSelect }) {
+function PlayerAction({ event, withdrawal, previousSignupId, stage, status, champion, signInPath, refresh, onJoined, onAccountChange, initialAccountMode, onSelect }) {
   const { account, currentMatch } = status;
   if (stage === 'loading') return <p role="status">Checking your tournament status…</p>;
   if (stage === 'error') return <>
@@ -48,18 +49,24 @@ function PlayerAction({ event, stage, status, champion, signInPath, refresh, onJ
     <p>Use a player account to enter this tournament.</p>
     <a href="/admin" className="pv-secondary">Open host controls <Icon name="arrow"/></a>
   </>;
+  if (stage === 'full') return <>
+    <h2>Tournament full</h2>
+    <p>Check back for an open spot before registration closes.</p>
+    <button className="pv-secondary" onClick={refresh}>Refresh status</button>
+  </>;
   if (stage === 'match') return <MatchLink key={currentMatch.id} slug={event.slug} match={currentMatch} refresh={refresh}/>;
   if (['join', 'signin', 'username', 'verify'].includes(stage)) return (
     <CheckInScreen key={stage + '-' + (account?.id || '')} slug={event.slug}
       initialAccountMode={initialAccountMode || 'login'}
-      entry={{ event, account, stage, onJoined, onAccountChange, emailRecovery: status.emailRecovery }}/>
+      entry={{ event, account, previousSignupId, stage, onJoined, onAccountChange, emailRecovery: status.emailRecovery }}/>
   );
   if (stage === 'joined' || stage === 'opponent') return <>
-    <div className="pv-success"><Icon name="check"/> Spot confirmed</div>
+    <div className="pv-success"><Icon name="check"/> Registered</div>
     <h2>{stage === 'opponent' ? 'Waiting for your opponent' : 'You’re on the roster'}</h2>
     <p>{stage === 'joined' && event.agenda?.[0]?.label === 'Check-in opens' && !status.bracketStatus
       ? 'Check-in opens at ' + event.agenda[0].time + '. ' : ''}
       Keep this page open. Your match will appear here automatically.</p>
+    {withdrawal}
     <button className="pv-secondary" onClick={refresh}><Icon name="refresh" size={17}/> Refresh status</button>
   </>;
   if (['eliminated', 'champion', 'complete'].includes(stage)) return <>
@@ -77,7 +84,7 @@ function PlayerAction({ event, stage, status, champion, signInPath, refresh, onJ
 }
 
 export function PlayerLobby({ event, game, summary, status, bracket, bracketState, registration, complete, live,
-  result, refresh, onAccountChange, onJoined, receipt, signInPath, initialAccountMode, board, info, tabs, activeTab, onSelect }) {
+  result, refresh, onWithdrawn, withdrawn, onAccountChange, onJoined, receipt, signInPath, initialAccountMode, board, info, tabs, activeTab, onSelect }) {
   const data = status.data || {};
   const mine = receipt?.owner && receipt.owner === data.account?.id ? receipt : null;
   const roster = includeConfirmedSignup(summary.signups, data.signup || mine?.signup);
@@ -86,9 +93,14 @@ export function PlayerLobby({ event, game, summary, status, bracket, bracketStat
   const champion = getPublicChampionLabel(bracket) || result?.winner;
   const closing = ['archived', 'cancelled', 'deleted', 'draft'].includes(event.status) || live || bracket;
   const effective = closing ? { value: 'closed', label: 'Registration closed' } : registration;
-  const stage = status.loading || bracketState.loading || summary.loading ? 'loading'
+  const entry = status.loading || bracketState.loading || summary.loading ? 'loading'
     : status.error || (!data.signup && !mine && !complete && (bracketState.error || summary.error)) ? 'error'
     : entryState({ status: data, registration: effective, bracket, complete, roster, receipt: mine });
+  const stage = entry === 'join' && summary.full ? 'full' : entry;
+  const own = roster.find(row => row.currentPlayer && row.accountId === data.account?.id);
+  const withdrawal = stage === 'joined' && effective.value === 'open' && !complete && !status.error
+    && !bracketState.error && !summary.error && !data.bracketStatus && summary.canWithdraw && own?.id
+    ? <RegistrationWithdrawal key={own.id} tournament={event} signup={own} onWithdrawn={onWithdrawn}/> : null;
   const badge = complete ? 'Completed' : live ? 'Live now' : bracket ? 'Bracket published' : effective.label;
   const accepting = !complete && effective.value === 'open' && !summary.error && !bracketState.error && !summary.loading && !bracketState.loading;
   function jump(tab) {
@@ -113,7 +125,8 @@ export function PlayerLobby({ event, game, summary, status, bracket, bracketStat
         </div>
       </div>
       <div className="pv-panel" aria-live="polite" aria-atomic="false">
-        <PlayerAction {...{ event, stage, status: data, champion, refresh, signInPath, initialAccountMode, onJoined, onAccountChange }} onSelect={jump}/>
+        {withdrawn && !data.signup && data.account && <div className="pv-success" role="status"><Icon name="check"/> Registration withdrawn.</div>}
+        <PlayerAction previousSignupId={summary.previousSignupId} withdrawal={withdrawal} {...{ event, stage, status: data, champion, refresh, signInPath, initialAccountMode, onJoined, onAccountChange }} onSelect={jump}/>
       </div>
     </section>
     <section id="pv-details">

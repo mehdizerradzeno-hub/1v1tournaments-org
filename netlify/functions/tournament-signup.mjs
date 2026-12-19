@@ -1,7 +1,9 @@
-import { activeRegistration, registrationStore } from './_standard-registration.mjs';
+import { guardResponse } from './_registration-guard.mjs';
+import { isLeagueTournament } from '../../src/lib/tournamentLifecycle.js';
+import { activeRegistration, ownsSignup, registrationStore } from './_standard-registration.mjs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 import { venueRequest } from './_tournament-roster.mjs';
-import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
+import { currentEvent, hiddenTournament, mayViewEvent, mayViewSlug } from './_tournament-access.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 
 import { getStore } from '@netlify/blobs';
@@ -9,6 +11,7 @@ import { getStore } from '@netlify/blobs';
 import {
   accountCanonicalId,
   getAccountFromEvent,
+  getStoreWithFallback,
   hasClaimedPlayerUsername,
   playerUsernameForAccount,
 } from './_account-utils.mjs';
@@ -18,10 +21,6 @@ import {
   isHostAccount,
   isHostSignup,
 } from './_host-auth.mjs';
-import {
-  isHostedTournamentDeleted,
-  loadHostedTournament,
-} from './_tournament-events-utils.mjs';
 import { loadEuchrePilotPolicy } from './_euchre-pilot-utils.mjs';
 import { loadTournamentSettings, normalizeRegistrationStatus } from './_tournament-settings-utils.mjs';
 import { evaluateEuchrePilotSignupAccess } from '../../src/lib/euchrePilot.js';
@@ -58,14 +57,24 @@ function publicTournamentDate(tournamentSlug) {
   return siteData.tournaments.find((tournament) => tournament.slug === tournamentSlug)?.date || '';
 }
 
-async function getTournamentDate(tournamentSlug) {
-  const settings = await loadTournamentSettings(tournamentSlug);
-  const hostedTournament = await loadHostedTournament(tournamentSlug);
-
-  return {
-    settings,
-    date: settings?.date || hostedTournament?.date || publicTournamentDate(tournamentSlug),
-  };
+async function registrationWindow(tournamentSlug) {
+  const [settings, stored, bracket] = await Promise.all([
+    loadTournamentSettings(tournamentSlug),
+    currentEvent(tournamentSlug),
+    loadTournamentBracket(tournamentSlug),
+  ]);
+  const tournament = stored || siteData.tournaments.find(row => row.slug === tournamentSlug);
+  const date = settings?.date || stored?.date || publicTournamentDate(tournamentSlug);
+  const registrationStatus = normalizeRegistrationStatus(settings?.registrationStatus || tournament?.registrationStatus);
+  const message = bracket ? 'The bracket is already committed. Contact the host.'
+    : !tournament || tournament.deleted || tournament.cancelledAt || tournament.venueRoster
+      || !['upcoming', 'scheduled', 'registration open'].includes(cleanText(tournament.status || 'upcoming').toLowerCase())
+      || !Number.isFinite(Date.parse(date)) ? 'Registration is unavailable for this event.'
+    : registrationClosedMessage(registrationStatus) || tournamentStartedMessage(date);
+  const standard = ['spades', 'euchre'].includes(tournament?.gameSlug || 'spades')
+    && !isLeagueTournament(tournament) && !isLeagueTournament(settings)
+    && tournament?.competitionMode !== 'league' && !tournament?.competitionMeta?.matchAssignmentId;
+  return { settings, tournament, date, standard, message };
 }
 
 function isEmailLike(value) {
@@ -73,18 +82,7 @@ function isEmailLike(value) {
 }
 
 function getBracketStore() {
-  const siteID = process.env.BLOBS_SITE_ID || process.env.NETLIFY_SITE_ID;
-  const token = process.env.BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN;
-
-  if (siteID && token) {
-    return getStore({
-      name: 'tournament-brackets',
-      siteID,
-      token,
-    });
-  }
-
-  return getStore('tournament-brackets');
+  return getStoreWithFallback('tournament-brackets', { consistency: 'strong', getStore });
 }
 
 function emailKey(value) {
@@ -105,15 +103,13 @@ export function publicSignup(signup, currentAccount = null) {
     playerHandle: signup.playerHandle,
     status: signup.status,
     createdAt: signup.createdAt,
-    currentPlayer: Boolean(
-      currentAccount?.id
-        && (
-          signup.accountId === currentAccount.id
-          || signup.accountEmail === currentAccount.email
-          || signup.contactEmail === currentAccount.email
-        ),
-    ),
+    currentPlayer: ownsSignup(signup, currentAccount),
   };
+}
+
+function withdrawable(row) {
+  return row?.id && !isHostSignup(row) && !row.category
+    && ['registered', 'checked-in', 'checked_in', 'checkedin'].includes(cleanText(row.status || 'registered').toLowerCase());
 }
 
 /**
@@ -145,26 +141,41 @@ export function relinkSignupIdentity(existing, {
   };
 }
 
-async function loadTournamentSignups(store, tournamentSlug) {
-  const { blobs } = await store.list({ prefix: `${tournamentSlug}/` });
-  const signups = await Promise.all(blobs.map((blob) => store.get(blob.key, { type: 'json' })));
+async function signupRows(store, tournamentSlug) {
+  const { blobs } = await store.list({ prefix: tournamentSlug + '/' });
+  const rows = [];
+  for (let i = 0; i < blobs.length; i += 16) {
+    const batch = await Promise.all(blobs.slice(i, i + 16).map(async ({ key }) => ({
+      key, row: await store.get(key, { type: 'json' }),
+    })));
+    rows.push(...batch.filter(item => item.row));
+  }
+  return rows;
+}
 
-  return signups.filter(activeRegistration).sort((first, second) => {
-    return String(first.createdAt || '').localeCompare(String(second.createdAt || ''));
-  });
+function activePlayers(rows) {
+  return rows.map(item => item.row).filter(row => activeRegistration(row) && !isHostSignup(row))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 }
 
 async function publicSignupSummary(store, tournamentSlug, currentAccount = null) {
-  const signups = (await loadTournamentSignups(store, tournamentSlug)).filter(
-    (signup) => !isHostSignup(signup),
-  );
-  const { settings } = await getTournamentDate(tournamentSlug);
+  const [rows, window] = await Promise.all([signupRows(store, tournamentSlug), registrationWindow(tournamentSlug)]);
+  return summarize(rows, window, tournamentSlug, currentAccount);
+}
 
+function summarize(rows, window, tournamentSlug, currentAccount) {
+  const signups = activePlayers(rows);
+  const mine = rows.filter(({ row }) => ownsSignup(row, currentAccount));
+  const own = mine.length === 1 ? mine[0].row : null;
   return {
     tournamentSlug,
     signupCount: signups.length,
-    signups: signups.map((signup) => publicSignup(signup, currentAccount)),
-    settings,
+    signups: signups.map(signup => publicSignup(signup, currentAccount)),
+    settings: window.settings,
+    canWithdraw: Boolean(window.standard && !window.message && withdrawable(own)),
+    previousSignupId: own?.status === 'withdrawn' ? own.id : null,
+    full: Boolean(window.standard && Number(window.tournament?.rosterCap) > 0
+      && signups.length >= Number(window.tournament.rosterCap)),
   };
 }
 
@@ -222,6 +233,12 @@ export async function handleTournamentSignupEvent(event, dependencies = {}) {
         console.error('Account lookup failed during signup summary', accountError);
       }
 
+      if (event.queryStringParameters?.view === 'card') {
+        const players = activePlayers(await signupRows(store, tournamentSlug));
+        return json(200, {
+          ok: true, signupCount: players.length, registered: players.some(player => ownsSignup(player, account)),
+        });
+      }
       const summary = await publicSignupSummary(store, tournamentSlug, account);
 
       return json(200, {
@@ -291,131 +308,109 @@ export async function handleTournamentSignupEvent(event, dependencies = {}) {
     return json(400, { error: 'Choose a tournament before signing up.' });
   }
 
-  if (!playerHandle || !hasClaimedPlayerUsername(account)) {
+  if (!account.id || !/^[a-z0-9_-]+$/i.test(tournamentSlug)) return json(400, { error: 'Invalid registration.' });
+  const withdrawing = payload.action === 'withdraw';
+  if (payload.category || (payload.action && !withdrawing)
+    || (withdrawing && (!payload.signupId || Object.keys(payload).some(key => !['action', 'tournamentSlug', 'signupId'].includes(key))))) {
+    return json(400, { error: 'Invalid registration request.' });
+  }
+  if (!withdrawing && (!playerHandle || !hasClaimedPlayerUsername(account))) {
     return json(409, {
       error: 'Choose a unique username in your 1v1 account before joining a tournament.',
       code: 'username_required',
     });
   }
-
-  if (!isEmailLike(contactEmail)) {
-    return json(400, { error: 'Enter a valid contact email.' });
-  }
+  if (!isEmailLike(contactEmail)) return json(400, { error: 'Enter a valid contact email.' });
 
   try {
-    if (!await mayViewSlug(event, tournamentSlug, account)) return hiddenTournament();
-    if (payload.action || payload.category) return json(400, { error: 'Choose a venue event for roster changes.' });
-    if (await isHostedTournamentDeleted(tournamentSlug)) {
-      return json(410, {
-        error: 'This tournament has been deleted and no longer accepts registration.',
-        code: 'tournament_deleted',
-      });
-    }
-
-    const store = registrationStore();
-    const { settings, date: tournamentDate } = await getTournamentDate(tournamentSlug);
-    const key = signupKey(tournamentSlug, account.id);
-    const legacyEmailKey = signupKey(tournamentSlug, contactEmail);
-    const existingByAccount = await store.get(key, { type: 'json' });
-    const existingByLegacyEmail = existingByAccount
-      ? null
-      : await store.get(legacyEmailKey, { type: 'json' });
-    const existing = existingByAccount || existingByLegacyEmail;
-    if (existing?.status === 'withdrawn') return json(409, { error: 'This registration was withdrawn.' });
-    const pilotPolicy = await loadEuchrePilotPolicy(tournamentSlug);
-    const pilotAccess = evaluateEuchrePilotSignupAccess(
-      pilotPolicy,
-      accountCanonicalId(account),
-      {
-        existing: Boolean(existing),
-        signupCount: (await loadTournamentSignups(store, tournamentSlug)).length,
-      },
-    );
-
-    if (!pilotAccess.allowed) {
-      return json(403, { error: pilotAccess.message, code: pilotAccess.code });
-    }
-
-    if (existing) {
-      const now = new Date().toISOString();
-      const linkedSignup = relinkSignupIdentity(existing, {
-        account,
-        contactEmail,
-        now,
-        playerHandle,
-        tournamentSlug,
-      });
-
-      await store.setJSON(key, linkedSignup, {
-        metadata: {
-          tournamentSlug,
-          status: linkedSignup.status,
-          createdAt: linkedSignup.createdAt,
-        },
-      });
-
-      if (existingByLegacyEmail && legacyEmailKey !== key) {
-        await store.delete(legacyEmailKey).catch(() => {});
+    // Do not allocate a guard for an unknown or inaccessible event.
+    const target = await currentEvent(tournamentSlug) || siteData.tournaments.find(row => row.slug === tournamentSlug);
+    if (!target || !await mayViewEvent(event, target, account)) return hiddenTournament();
+    return await guardResponse(tournamentSlug, json, async commit => {
+      const store = registrationStore();
+      const window = await registrationWindow(tournamentSlug);
+      if (!await mayViewEvent(event, window.tournament, account)) return hiddenTournament();
+      if (window.tournament?.deleted || window.tournament?.status === 'deleted') {
+        return json(410, { error: 'This tournament has been deleted.', code: 'tournament_deleted' });
       }
+      if (!window.tournament) return hiddenTournament();
 
-      return json(200, {
+      const rows = await signupRows(store, tournamentSlug);
+      const byAccount = signupKey(tournamentSlug, account.id);
+      const existingByLegacyEmail = signupKey(tournamentSlug, contactEmail);
+      const matches = rows.filter(({ row, key }) => ownsSignup(row, account)
+        || key === byAccount || key === existingByLegacyEmail);
+      const stale = () => json(409, { error: 'Registration changed. Refresh to check your spot.', code: 'registration_changed' });
+      if (matches.length > 1) return stale();
+      const key = matches[0]?.key || byAccount;
+      const loaded = await store.getWithMetadata(key, { type: 'json' });
+      const existing = loaded?.data;
+      if (matches[0]?.row?.id !== existing?.id || matches[0]?.row?.status !== existing?.status) return stale();
+      if (existing && (!loaded.etag || !ownsSignup(existing, account) || existing.tournamentSlug !== tournamentSlug)) {
+        return stale();
+      }
+      const current = activeRegistration(existing);
+      const response = (status, signup) => json(status, {
         ok: true,
-        signup: publicSignup(linkedSignup, account),
-        summary: await publicSignupSummary(store, tournamentSlug, account),
+        signup: signup ? publicSignup(signup, account) : null,
+        summary: summarize(rows, window, tournamentSlug, account),
       });
-    }
+      if (withdrawing) {
+        if (!window.standard || !existing || payload.signupId !== existing.id) return stale();
+        if (!current) return response(200, null);
+        if (!withdrawable(existing)) return stale();
+      }
+      if (window.message) return json(403, { error: window.message, code: 'registration_locked' });
 
-    const registrationStatus = normalizeRegistrationStatus(settings?.registrationStatus);
-    const blockedMessage = registrationClosedMessage(registrationStatus);
+      const now = new Date().toISOString();
+      const save = async (record, status) => {
+        const started = tournamentStartedMessage(window.date);
+        if (started) return json(403, { error: started, code: 'registration_locked' });
+        const saved = await commit(() => store.setJSON(key, record, {
+          ...(loaded ? { onlyIfMatch: loaded.etag } : { onlyIfNew: true }),
+          metadata: { tournamentSlug, status: record.status, createdAt: record.createdAt },
+        }));
+        if (saved.modified !== true) return stale();
+        if (matches.length) matches[0].row = record;
+        else rows.push({ key, row: record });
+        return response(status, withdrawing ? null : record);
+      };
 
-    if (blockedMessage) {
-      return json(403, { error: blockedMessage, settings });
-    }
-
-    const startedMessage = tournamentStartedMessage(tournamentDate || payload.tournamentDate || payload.date);
-
-    if (startedMessage) {
-      return json(403, { error: startedMessage, settings });
-    }
-
-    const liveBracket = await loadTournamentBracket(tournamentSlug);
-
-    if (liveBracket) {
-      return json(403, {
-        error: 'The bracket is already live. Ask the host to reset or clear this tournament before new players join.',
-        settings,
+      if (withdrawing) {
+        // One conditional write changes membership and appends the audit event.
+        // Do not retain contact details, notes or display names in inactive rows.
+        return save({
+          id: existing.id, tournamentSlug, accountId: account.id, canonicalAccountId: accountCanonicalId(account),
+          status: 'withdrawn', createdAt: existing.createdAt, updatedAt: now,
+          withdrawals: [...(existing.withdrawals || []), {
+            signupId: existing.id, registeredAt: existing.createdAt, priorStatus: existing.status, withdrawnAt: now,
+          }],
+        }, 200);
+      }
+      // Bind a rejoin to the withdrawal the player actually saw. A delayed
+      // retry of the original join cannot re-enroll a withdrawn account.
+      const prior = existing?.withdrawals?.at(-1)?.signupId;
+      if ((payload.previousSignupId || null) !== (prior || null)) return stale();
+      const signupCount = activePlayers(rows).length;
+      const pilotPolicy = await loadEuchrePilotPolicy(tournamentSlug);
+      const pilotAccess = evaluateEuchrePilotSignupAccess(pilotPolicy, accountCanonicalId(account), {
+        existing: current, signupCount,
       });
-    }
-
-    const signup = {
-      id: randomUUID(),
-      tournamentSlug,
-      accountId: account.id,
-      accountCanonicalId: accountCanonicalId(account),
-      canonicalAccountId: accountCanonicalId(account),
-      accountEmail: account.email,
-      playerName,
-      contactEmail,
-      playerHandle,
-      notes,
-      status: 'registered',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    await store.setJSON(key, signup, {
-      onlyIfNew: true,
-      metadata: {
-        tournamentSlug,
-        status: signup.status,
-        createdAt: signup.createdAt,
-      },
-    });
-
-    return json(201, {
-      ok: true,
-      signup: publicSignup(signup, account),
-      summary: await publicSignupSummary(store, tournamentSlug, account),
+      if (!pilotAccess.allowed) return json(403, { error: pilotAccess.message, code: pilotAccess.code });
+      if (current) {
+        if (existing.playerHandle === playerHandle && existing.playerName === playerName) return response(200, existing);
+        const linkedSignup = relinkSignupIdentity(existing, { account, contactEmail, now, playerHandle, tournamentSlug });
+        return save(linkedSignup, 200);
+      }
+      if (window.standard && Number(window.tournament.rosterCap) > 0 && signupCount >= Number(window.tournament.rosterCap)) {
+        return json(409, { error: 'This tournament is full.', code: 'tournament_full' });
+      }
+      return save({
+        id: randomUUID(), tournamentSlug, accountId: account.id,
+        accountCanonicalId: accountCanonicalId(account), canonicalAccountId: accountCanonicalId(account),
+        accountEmail: account.email, playerName, contactEmail, playerHandle, notes,
+        status: 'registered', createdAt: now, updatedAt: now, withdrawals: existing?.withdrawals || [],
+      }, 201);
     });
   } catch (error) {
     console.error('Tournament signup failed', error);

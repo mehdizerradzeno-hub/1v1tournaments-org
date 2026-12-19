@@ -429,6 +429,27 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
   const hydrated = useHydrated();
   const [refreshId, setRefreshId] = useState(0);
   const [receipt, setReceipt] = useState(null);
+  const [withdrawn, setWithdrawn] = useState(null);
+  useEffect(() => {
+    if (slug?.startsWith('venue-r2-') || Platform.OS !== 'web') return;
+    const sync = event => {
+      if (event.key !== 'hub-roster-change' || event.newValue !== slug) return;
+      setReceipt(null);
+      setWithdrawn(null);
+      setRefreshId(n => n + 1);
+    };
+    globalThis.addEventListener?.('storage', sync);
+    return () => globalThis.removeEventListener?.('storage', sync);
+  }, [slug]);
+
+  function registrationChanged() {
+    // Invalidate in-flight reads here and refresh other tabs without storing account data.
+    refresh();
+    try {
+      globalThis.localStorage?.setItem('hub-roster-change', slug);
+      globalThis.localStorage?.removeItem('hub-roster-change');
+    } catch { /* The existing visibility poller also reconciles these pages. */ }
+  }
   const refresh = () => setRefreshId(n => n + 1);
   const [activeTab, setActiveTab] = useState('play');
   const [liveBracket, setLiveBracket] = useState(null);
@@ -531,6 +552,9 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
         if (active) {
           setTournamentSettings(result.settings || null);
           setSignupSummary({
+            canWithdraw: result.canWithdraw,
+            previousSignupId: result.previousSignupId,
+            full: result.full,
             count: result.signupCount || 0,
             signups: result.signups || [],
             loading: false,
@@ -748,12 +772,24 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
           bracket={liveBracket} bracketState={bracketState} registration={registrationMeta}
           complete={isBracketComplete || visibleTournament.status === 'complete'} live={isBracketLive} result={eventResult}
           signInPath={signInPath} initialAccountMode={initialAccountMode} receipt={receipt} refresh={refresh}
+          withdrawn={Boolean(withdrawn && withdrawn === account?.id)}
+          onWithdrawn={({ summary }) => {
+            setReceipt(null);
+            setWithdrawn(account.id);
+            setPlayerStatus({ loading: true, error: '', data: { account } });
+            setSignupSummary({ ...summary, count: summary.signupCount, loading: false, error: '' });
+            registrationChanged();
+          }}
           onAccountChange={() => {
+            setWithdrawn(null);
             setReceipt(null);
             setPlayerStatus({ loading: true, error: '', data: null });
             refresh();
           }}
           onJoined={({ signup, summary }) => {
+            setWithdrawn(null);
+            setSignupSummary({ ...summary, count: summary.signupCount, loading: false, error: '' });
+            registrationChanged();
             setReceipt({ owner: account.id, signup, count: summary?.signupCount, expires: Date.now() + 60000 });
           }}
           tabs={TOURNAMENT_TABS} activeTab={activeTab} onSelect={handleSelectTab}

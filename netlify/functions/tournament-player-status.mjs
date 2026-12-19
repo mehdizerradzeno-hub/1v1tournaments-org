@@ -1,4 +1,4 @@
-import { activeRegistration, registrationStore } from './_standard-registration.mjs';
+import { activeRegistration, ownsSignup, registrationStore } from './_standard-registration.mjs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 import { assignedPilotSeat, hiddenTournament, isPrivateEvent, mayViewSlug } from './_tournament-access.mjs';
 import { venueRequest } from './_tournament-roster.mjs';
@@ -450,7 +450,9 @@ export async function handleTournamentPlayerStatusEvent(event) {
       loadTournamentSignups(tournamentSlug),
       loadBracket(tournamentSlug),
     ]);
-    const signup = signups.find((item) => signupMatchesAccount(item, account)) || null;
+    const signup = signups.find(item => bracket
+      ? signupMatchesAccount(item, account)
+      : ownsSignup(item, account)) || null;
     const matchStatus = findPlayerMatchStatus(bracket, signup);
     const nextStep = signup ? matchStatus.nextStep : 'sign-up';
 

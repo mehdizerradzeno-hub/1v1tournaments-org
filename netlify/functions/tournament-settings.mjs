@@ -1,3 +1,4 @@
+import { guardResponse } from './_registration-guard.mjs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
 
@@ -76,13 +77,10 @@ export async function handleTournamentSettingsEvent(event) {
       return json(409, { error: 'Venue registration is controlled from the event desk.' });
     }
     if (payload.action === 'reset') {
-      await deleteTournamentSettings(tournamentSlug);
+      return await guardResponse(tournamentSlug, json, async commit => {
+        await commit(() => deleteTournamentSettings(tournamentSlug));
 
-      return json(200, {
-        ok: true,
-        hostAuth: adminCheck.method,
-        tournamentSlug,
-        settings: null,
+        return json(200, { ok: true, hostAuth: adminCheck.method, tournamentSlug, settings: null });
       });
     }
 
@@ -92,13 +90,15 @@ export async function handleTournamentSettingsEvent(event) {
       return json(400, { error: settings.error });
     }
 
-    const savedSettings = await saveTournamentSettings(settings, adminCheck.account);
+    return await guardResponse(settings.tournamentSlug, json, async commit => {
+      const savedSettings = await commit(() => saveTournamentSettings(settings, adminCheck.account));
 
-    return json(200, {
-      ok: true,
-      hostAuth: adminCheck.method,
-      tournamentSlug: savedSettings.tournamentSlug,
-      settings: savedSettings,
+      return json(200, {
+        ok: true,
+        hostAuth: adminCheck.method,
+        tournamentSlug: savedSettings.tournamentSlug,
+        settings: savedSettings,
+      });
     });
   } catch (error) {
     console.error('Tournament settings save failed', error);

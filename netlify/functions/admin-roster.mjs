@@ -1,3 +1,4 @@
+import { guardResponse } from './_registration-guard.mjs';
 import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { venueRequest } from './_tournament-roster.mjs';
 import { getStore } from '@netlify/blobs';
@@ -190,13 +191,15 @@ export async function handleAdminRosterEvent(event) {
         return json(400, { error: 'Choose a tournament before clearing test data.' });
       }
 
-      const result = await safelyClearTournament(tournamentSlug, adminCheck.method);
+      return await guardResponse(tournamentSlug, json, async () => {
+        const result = await safelyClearTournament(tournamentSlug, adminCheck.method);
 
-      return json(200, {
-        ok: true,
-        hostAuth: adminCheck.method,
-        ...result,
-        bracket: null,
+        return json(200, {
+          ok: true,
+          hostAuth: adminCheck.method,
+          ...result,
+          bracket: null,
+        });
       });
     }
 

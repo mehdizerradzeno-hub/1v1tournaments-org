@@ -13,7 +13,7 @@ import {
   previewTournamentSeriesOperation,
 } from '../netlify/functions/_tournament-series-utils.mjs';
 import { listHostedTournaments, saveHostedTournament } from '../netlify/functions/_tournament-events-utils.mjs';
-import { handler as tournamentSeriesHandler } from '../netlify/functions/tournament-series.mjs';
+import { handleTournamentSeriesEvent as tournamentSeriesHandler } from '../netlify/functions/tournament-series.mjs';
 
 class MemoryStore {
   constructor(records = {}, { failWritesAfter = Infinity } = {}) {

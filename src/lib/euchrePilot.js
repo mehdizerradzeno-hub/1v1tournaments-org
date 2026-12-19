@@ -54,6 +54,9 @@ export function normalizeEuchrePilotPolicy(value = {}) {
     capacity: EUCHRE_PILOT_CAPACITIES.includes(capacity) ? capacity : 4,
     invitedCanonicalAccountIds,
     checkedInCanonicalAccountIds,
+    checkInSignupIds: Object.fromEntries(checkedInCanonicalAccountIds
+      .filter(id => value.checkInSignupIds?.[id])
+      .map(id => [id, value.checkInSignupIds[id]])),
     createdAt: cleanText(value.createdAt, 80),
     updatedAt: cleanText(value.updatedAt, 80),
     updatedBy: cleanText(value.updatedBy, 160),
@@ -131,6 +134,7 @@ function publicPilotPlayer(signup, canonicalAccountId, checkedIn) {
     canonicalAccountId,
     playerName: cleanText(signup?.playerName, 120),
     playerHandle: cleanText(signup?.playerHandle, 80),
+    signupId: signup?.id || null,
     registered: Boolean(signup),
     checkedIn,
   };
@@ -148,7 +152,10 @@ export function buildEuchrePilotReadiness({ policy, signups = [], bracket = null
     publicPilotPlayer(
       signupsByCanonicalId.get(canonicalAccountId),
       canonicalAccountId,
-      checkedInSet.has(canonicalAccountId),
+      checkedInSet.has(canonicalAccountId) && Boolean(signupsByCanonicalId.get(canonicalAccountId))
+        && (normalizedPolicy.checkInSignupIds[canonicalAccountId]
+          ? normalizedPolicy.checkInSignupIds[canonicalAccountId] === signupsByCanonicalId.get(canonicalAccountId).id
+          : !signupsByCanonicalId.get(canonicalAccountId).withdrawals?.length),
     )
   ));
   const assignedMatches = (bracket?.rounds || []).flatMap((round) => (

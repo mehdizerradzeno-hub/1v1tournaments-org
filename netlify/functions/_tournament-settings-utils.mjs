@@ -111,13 +111,13 @@ export async function loadTournamentSettings(tournamentSlug) {
     return null;
   }
 
-  const store = getStoreWithFallback('tournament-settings');
+  const store = getStoreWithFallback('tournament-settings', { consistency: 'strong' });
   const settings = await store.get(settingsKey(slug), { type: 'json' });
   return normalizeStoredSettings(settings);
 }
 
 export async function saveTournamentSettings(settings, account = null) {
-  const store = getStoreWithFallback('tournament-settings');
+  const store = getStoreWithFallback('tournament-settings', { consistency: 'strong' });
   const updatedAt = new Date().toISOString();
   const nextSettings = {
     ...settings,
@@ -143,6 +143,6 @@ export async function deleteTournamentSettings(tournamentSlug) {
     return;
   }
 
-  const store = getStoreWithFallback('tournament-settings');
+  const store = getStoreWithFallback('tournament-settings', { consistency: 'strong' });
   await store.delete(settingsKey(slug));
 }

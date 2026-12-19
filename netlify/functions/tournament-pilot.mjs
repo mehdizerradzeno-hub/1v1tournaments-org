@@ -1,4 +1,5 @@
-import { connectLambda } from '@netlify/blobs';
+import { guardResponse } from './_registration-guard.mjs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
 import { accountCanonicalId, cleanText } from './_account-utils.mjs';
 import {
@@ -46,8 +47,7 @@ function pilotResponse(policy, readiness, hostAuth) {
   };
 }
 
-export async function handler(event) {
-  if (event.blobs) connectLambda(event);
+export async function handleTournamentPilotEvent(event) {
   if (event.httpMethod === 'OPTIONS') return json(204, {});
   if (!['GET', 'POST'].includes(event.httpMethod)) {
     return json(405, { error: 'Use GET to inspect an invited pilot or POST to configure it.' });
@@ -113,68 +113,75 @@ export async function handler(event) {
       return json(400, { error: 'Choose configure or set-check-in for the invited pilot.' });
     }
 
-    const existing = await loadEuchrePilotPolicy(tournamentSlug);
-    let policy;
+    return await guardResponse(tournamentSlug, json, async commit => {
+      const existing = await loadEuchrePilotPolicy(tournamentSlug);
+      let policy;
 
-    if (payload.action === 'configure') {
-      const validation = validateEuchrePilotConfiguration(payload);
+      if (payload.action === 'configure') {
+        const validation = validateEuchrePilotConfiguration(payload);
 
-      if (validation.error) return json(400, { error: validation.error });
+        if (validation.error) return json(400, { error: validation.error });
 
-      const now = new Date().toISOString();
-      const invitedSet = new Set(validation.invitedCanonicalAccountIds);
-      policy = normalizeEuchrePilotPolicy({
-        ...existing,
-        tournamentSlug,
-        enabled: true,
-        capacity: validation.capacity,
-        invitedCanonicalAccountIds: validation.invitedCanonicalAccountIds,
-        checkedInCanonicalAccountIds: (existing?.checkedInCanonicalAccountIds || [])
-          .filter((canonicalAccountId) => invitedSet.has(canonicalAccountId)),
-        createdAt: existing?.createdAt || now,
-        updatedAt: now,
-        updatedBy: accountCanonicalId(adminCheck.account) || adminCheck.method,
-      });
-    } else {
-      if (!existing?.enabled) {
-        return json(409, { error: 'Configure the invited pilot before recording check-in.' });
+        const now = new Date().toISOString();
+        const invitedSet = new Set(validation.invitedCanonicalAccountIds);
+        policy = normalizeEuchrePilotPolicy({
+          ...existing,
+          tournamentSlug,
+          enabled: true,
+          capacity: validation.capacity,
+          invitedCanonicalAccountIds: validation.invitedCanonicalAccountIds,
+          checkedInCanonicalAccountIds: (existing?.checkedInCanonicalAccountIds || [])
+            .filter((canonicalAccountId) => invitedSet.has(canonicalAccountId)),
+          createdAt: existing?.createdAt || now,
+          updatedAt: now,
+          updatedBy: accountCanonicalId(adminCheck.account) || adminCheck.method,
+        });
+      } else {
+        if (!existing?.enabled) {
+          return json(409, { error: 'Configure the invited pilot before recording check-in.' });
+        }
+
+        const canonicalAccountId = normalizePilotCanonicalAccountId(payload.canonicalAccountId);
+
+        if (!canonicalAccountId || !existing.invitedCanonicalAccountIds.includes(canonicalAccountId)) {
+          return json(403, { error: 'Only an admitted canonical account can be checked in.' });
+        }
+
+        const readiness = await loadEuchrePilotReadiness(existing);
+        const registered = readiness.registeredPlayers.find((player) => (
+          player.canonicalAccountId === canonicalAccountId
+        ));
+
+        if (!registered) {
+          return json(409, { error: 'The admitted player must register before the host checks them in.' });
+        }
+
+        const checkedInSet = new Set(existing.checkedInCanonicalAccountIds);
+        if (payload.checkedIn === false) checkedInSet.delete(canonicalAccountId);
+        else checkedInSet.add(canonicalAccountId);
+
+        policy = normalizeEuchrePilotPolicy({
+          ...existing,
+          checkedInCanonicalAccountIds: [...checkedInSet],
+          checkInSignupIds: { ...existing.checkInSignupIds, [canonicalAccountId]: registered.signupId },
+          updatedAt: new Date().toISOString(),
+          updatedBy: accountCanonicalId(adminCheck.account) || adminCheck.method,
+        });
       }
 
-      const canonicalAccountId = normalizePilotCanonicalAccountId(payload.canonicalAccountId);
-
-      if (!canonicalAccountId || !existing.invitedCanonicalAccountIds.includes(canonicalAccountId)) {
-        return json(403, { error: 'Only an admitted canonical account can be checked in.' });
-      }
-
-      const readiness = await loadEuchrePilotReadiness(existing);
-      const registered = readiness.registeredPlayers.some((player) => (
-        player.canonicalAccountId === canonicalAccountId
+      const saved = await commit(() => saveEuchrePilotPolicy(policy));
+      return json(200, pilotResponse(
+        saved,
+        await loadEuchrePilotReadiness(saved),
+        adminCheck.method,
       ));
-
-      if (!registered) {
-        return json(409, { error: 'The admitted player must register before the host checks them in.' });
-      }
-
-      const checkedInSet = new Set(existing.checkedInCanonicalAccountIds);
-      if (payload.checkedIn === false) checkedInSet.delete(canonicalAccountId);
-      else checkedInSet.add(canonicalAccountId);
-
-      policy = normalizeEuchrePilotPolicy({
-        ...existing,
-        checkedInCanonicalAccountIds: [...checkedInSet],
-        updatedAt: new Date().toISOString(),
-        updatedBy: accountCanonicalId(adminCheck.account) || adminCheck.method,
-      });
-    }
-
-    const saved = await saveEuchrePilotPolicy(policy);
-    return json(200, pilotResponse(
-      saved,
-      await loadEuchrePilotReadiness(saved),
-      adminCheck.method,
-    ));
+    });
   } catch (error) {
     console.error('Invited Euchre pilot management failed', error);
     return json(500, { error: 'Invited Euchre pilot storage is not available yet.' });
   }
+}
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleTournamentPilotEvent);
 }

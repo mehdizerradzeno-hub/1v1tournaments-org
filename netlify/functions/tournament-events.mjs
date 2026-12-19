@@ -1,3 +1,4 @@
+import { guardResponse } from './_registration-guard.mjs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 import { hiddenTournament, mayViewEvent } from './_tournament-access.mjs';
 import { venueDirectory } from './_tournament-roster.mjs';
@@ -115,28 +116,30 @@ export async function handleTournamentEventsEvent(event) {
 
     if (tournamentSlug.startsWith('venue-r2-')) return json(409, { error: 'Venue records are retained.' });
     try {
-      const deletion = await deleteHostedTournament(tournamentSlug, {
-        deletedBy: accountCanonicalId(adminCheck.account) || adminCheck.method,
-      });
+      return await guardResponse(tournamentSlug, json, async commit => {
+        const deletion = await commit(() => deleteHostedTournament(tournamentSlug, {
+          deletedBy: accountCanonicalId(adminCheck.account) || adminCheck.method,
+        }));
 
-      if (deletion.blocked) {
-        return json(409, {
-          error: 'This tournament has an active assigned match. Finish, cancel, or archive it before deleting the event.',
-          code: deletion.code,
+        if (deletion.blocked) {
+          return json(409, {
+            error: 'This tournament has an active assigned match. Finish, cancel, or archive it before deleting the event.',
+            code: deletion.code,
+          });
+        }
+
+        if (deletion.notFound) {
+          return json(404, { error: 'That hosted tournament was not found.' });
+        }
+
+        return json(200, {
+          ok: true,
+          deleted: deletion.deleted,
+          hostAuth: adminCheck.method,
+          tournament: deletion.tournament,
+          tournamentSlug,
+          tournaments: await venueDirectory(await listHostedTournaments()),
         });
-      }
-
-      if (deletion.notFound) {
-        return json(404, { error: 'That hosted tournament was not found.' });
-      }
-
-      return json(200, {
-        ok: true,
-        deleted: deletion.deleted,
-        hostAuth: adminCheck.method,
-        tournament: deletion.tournament,
-        tournamentSlug,
-        tournaments: await venueDirectory(await listHostedTournaments()),
       });
     } catch (error) {
       if (error instanceof EuchreLeagueError) return json(error.statusCode, { error: error.message, code: error.code });
@@ -187,22 +190,24 @@ export async function handleTournamentEventsEvent(event) {
       });
     }
 
-    const existing = await loadHostedTournamentRecord(tournament.slug);
+    return await guardResponse(tournament.slug, json, async commit => {
+      const existing = await loadHostedTournamentRecord(tournament.slug);
 
-    if (!existing && !siteData.tournaments.some((item) => item.slug === tournament.slug)) {
-      return json(404, {
-        error: 'That tournament does not exist yet. Create it before editing it.',
-        code: 'tournament_not_found',
+      if (!existing && !siteData.tournaments.some((item) => item.slug === tournament.slug)) {
+        return json(404, {
+          error: 'That tournament does not exist yet. Create it before editing it.',
+          code: 'tournament_not_found',
+        });
+      }
+
+      const savedTournament = await commit(() => saveHostedTournament(tournament, adminCheck.account));
+
+      return json(200, {
+        ok: true,
+        hostAuth: adminCheck.method,
+        tournament: savedTournament,
+        tournaments: await venueDirectory(await listHostedTournaments()),
       });
-    }
-
-    const savedTournament = await saveHostedTournament(tournament, adminCheck.account);
-
-    return json(200, {
-      ok: true,
-      hostAuth: adminCheck.method,
-      tournament: savedTournament,
-      tournaments: await venueDirectory(await listHostedTournaments()),
     });
   } catch (error) {
     if (error instanceof EuchreLeagueError) return json(error.statusCode, { error: error.message, code: error.code });
