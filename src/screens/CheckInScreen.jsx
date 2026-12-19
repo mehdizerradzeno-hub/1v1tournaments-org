@@ -339,11 +339,12 @@ function notifyPlayerAccountChanged(account) {
   }
 }
 
-export default function CheckInScreen({ slug, initialAccountMode = 'create', entry = null }) {
+export default function CheckInScreen({ slug, initialAccountMode = 'create', entry = null, venueSession = null }) {
   const embedded = Boolean(entry);
-  const hasAccount = Boolean(entry?.account);
+  const accountLoaded = Boolean(entry?.account || venueSession?.account) || typeof entry?.emailRecovery === 'boolean';
+  const preloaded = embedded || Boolean(venueSession);
   const seededTournament = getTournamentBySlug(slug);
-  const [hostedTournament, setHostedTournament] = useState(entry?.event || null);
+  const [hostedTournament, setHostedTournament] = useState(entry?.event || venueSession?.event || null);
   const [tournamentLookup, setTournamentLookup] = useState({ loading: true, error: '' });
   const tournament = useMemo(
     () => (hostedTournament ? { ...(seededTournament || {}), ...hostedTournament } : seededTournament),
@@ -364,13 +365,13 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
   const [submitting, setSubmitting] = useState(false);
   const [signup, setSignup] = useState(null);
   const [error, setError] = useState('');
-  const [account, setAccount] = useState(entry?.account || null);
+  const [account, setAccount] = useState(entry?.account || venueSession?.account || null);
   const [accountMode, setAccountMode] = useState(() => normalizeAccountMode(initialAccountMode));
-  const [accountLoading, setAccountLoading] = useState(!hasAccount);
+  const [accountLoading, setAccountLoading] = useState(!accountLoaded);
   const [accountSubmitting, setAccountSubmitting] = useState(false);
   const [accountMessage, setAccountMessage] = useState('');
   const [accountError, setAccountError] = useState('');
-  const [emailRecoveryConfigured, setEmailRecoveryConfigured] = useState(false);
+  const [emailRecoveryConfigured, setEmailRecoveryConfigured] = useState(Boolean(entry?.emailRecovery));
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [recoveryRequested, setRecoveryRequested] = useState(false);
   const [recoverySubmitting, setRecoverySubmitting] = useState(false);
@@ -403,7 +404,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
   }, [accountMode, initialAccountMode]);
 
   useEffect(() => {
-    if (embedded) return undefined;
+    if (preloaded) return undefined;
     let active = true;
 
     async function loadTournamentRecord() {
@@ -438,10 +439,10 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
     return () => {
       active = false;
     };
-  }, [slug, seededTournament, embedded]);
+  }, [slug, seededTournament, preloaded]);
 
   useEffect(() => {
-    if (hasAccount) return undefined;
+    if (accountLoaded) return undefined;
     let active = true;
 
     async function loadPlayerAccount() {
@@ -479,10 +480,10 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
     return () => {
       active = false;
     };
-  }, [hasAccount]);
+  }, [accountLoaded]);
 
   useEffect(() => {
-    if (embedded) return undefined;
+    if (preloaded) return undefined;
     let active = true;
 
     async function loadSignupSummary() {
@@ -545,7 +546,7 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
     return () => {
       active = false;
     };
-  }, [tournamentSlug, account?.id, embedded]);
+  }, [tournamentSlug, account?.id, preloaded]);
 
   function applySignupResult(result) {
     if (entry) {

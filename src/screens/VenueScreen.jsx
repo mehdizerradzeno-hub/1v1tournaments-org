@@ -3,6 +3,7 @@ import { TournamentInvite } from '../components/TournamentInvite.jsx';
 import { Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { ActionButton } from '../components/hub-ui.jsx';
 import { buildTournamentAccountPath } from '../lib/accountConnect.js';
+import { startVisibilityAwarePolling } from '../lib/visibilityPoller.js';
 import { venueRosterRequest } from '../lib/tournamentHostingClient.js';
 
 const phases = { registration: 'Registration', 'check-in': 'Check-in open', finalized: 'Roster finalized',
@@ -27,6 +28,7 @@ function useVenueRoster(slug, admin, accountId, token) {
   const [confirm, setConfirm] = useState('');
   const [replace, setReplace] = useState(null);
   const [caps, setCaps] = useState(null);
+  const [accessLost, setAccessLost] = useState(false);
   const [syncError, setSyncError] = useState('');
   // A later action supersedes earlier reads. Discard any late result after navigation.
   const request = useRef(null);
@@ -51,17 +53,17 @@ function useVenueRoster(slug, admin, accountId, token) {
   }, [clearSelection]);
 
   const denyAccess = useCallback(() => {
+    setAccessLost(true);
     setData(null);
     setMessage('');
     clearSelection();
   }, [clearSelection]);
 
   useEffect(() => {
+    if (accessLost) return undefined;
     let active = true;
-    let reading = false;
     async function refresh() {
-      if (reading || writing.current || globalThis.document?.hidden) return;
-      reading = true;
+      if (writing.current) return;
       const id = Symbol();
       request.current = id;
       try {
@@ -72,25 +74,20 @@ function useVenueRoster(slug, admin, accountId, token) {
         if ([401, 403, 404, 409].includes(err.status)) denyAccess();
         setSyncError('Could not refresh the roster. ' + err.message);
       } finally {
-        reading = false;
+        if (request.current === id) request.current = null;
       }
     }
-    refresh();
-    const timer = setInterval(refresh, admin ? 8000 : 15000);
-    globalThis.document?.addEventListener('visibilitychange', refresh);
-    globalThis.window?.addEventListener('pageshow', refresh);
+    const stop = startVisibilityAwarePolling(refresh, admin ? 8000 : 15000, { pageTarget: globalThis.window });
     return () => {
       active = false;
       request.current = null;
       writing.current = false;
-      clearInterval(timer);
-      globalThis.document?.removeEventListener('visibilitychange', refresh);
-      globalThis.window?.removeEventListener('pageshow', refresh);
+      stop();
     };
-  }, [slug, admin, accountId, token, accept, denyAccess]);
+  }, [slug, admin, accountId, token, accept, denyAccess, accessLost]);
 
   async function send(action, fields = {}, feedback = 'Roster updated.') {
-    if (writing.current) return;
+    if (writing.current || (!action && request.current)) return;
     writing.current = true;
     const id = Symbol();
     request.current = id;
@@ -114,20 +111,21 @@ function useVenueRoster(slug, admin, accountId, token) {
       setError(err.message);
     } finally {
       if (request.current === id) {
+        request.current = null;
         writing.current = false;
         setBusy(false);
       }
     }
   }
 
-  return { data, busy, message, error, syncError, send, confirm, setConfirm, replace, setReplace, caps, setCaps };
+  return { data, accessLost, busy, message, error, syncError, send, confirm, setConfirm, replace, setReplace, caps, setCaps };
 }
 
 export default function VenueScreen({ event, account, verification, admin = false, token = '', onExit }) {
   const { slug } = event;
   const { width } = useWindowDimensions();
   const [gameUsername, setGameUsername] = useState('');
-  const { data: roster, busy, message, error, syncError, send, confirm, setConfirm, replace, setReplace, caps, setCaps }
+  const { data: roster, accessLost, busy, message, error, syncError, send, confirm, setConfirm, replace, setReplace, caps, setCaps }
     = useVenueRoster(slug, admin, account?.id, token);
   // Keep the render model defined while loading. Controls still require a server response.
   const data = roster ?? {};
@@ -271,6 +269,11 @@ export default function VenueScreen({ event, account, verification, admin = fals
       </>}
     </>;
   }
+
+  if (accessLost) return <View style={[s.page, s.center]}>
+    <Text accessibilityRole="alert" style={s.copy}>Roster unavailable. Reload and sign in with an authorized account.</Text>
+    <ActionButton href="/account">Account</ActionButton>
+  </View>;
 
   return <ScrollView style={s.page} contentContainerStyle={s.center}>
     <View style={[s.wrap, width < 375 && { padding: 12 }]}>

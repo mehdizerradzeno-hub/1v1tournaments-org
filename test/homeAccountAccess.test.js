@@ -7,6 +7,7 @@ import {
   normalizeTournamentAccountMode,
   readPasswordRecoveryFragment,
   resolveTournamentAccountDestination,
+  returningToCheckIn,
 } from '../src/lib/accountConnect.js';
 
 const homeSource = await readFile(new URL('../src/screens/HomeScreen.jsx', import.meta.url), 'utf8');
@@ -72,4 +73,16 @@ test('mobile header remains compact and account switching uses the configured ac
   assert.equal(switchButtons.length, 1);
   assert.match(switchButtons[0][0], /onPress\s*=\s*\{[^}]*signOut/i);
   assert.match(sharedAccountScreenSource, /logoutPlayerAccount/);
+});
+
+test('skip the founder header lookup only during a local signed-in event return', () => {
+  const account = { emailVerified: true };
+  const path = '/check-in/venue-r2-review';
+  assert.equal(returningToCheckIn('/account', [path], account), true);
+  assert.equal(returningToCheckIn('/account', path, null), false);
+  assert.equal(returningToCheckIn('/account', path, { emailVerified: false }), false);
+  assert.equal(returningToCheckIn('/tournaments', path, account), false);
+  for (const target of [undefined, '/', '//example.invalid', path + '?redirect=1', 'https://1v1spades.com/hosting']) {
+    assert.equal(returningToCheckIn('/account', target, account), false);
+  }
 });

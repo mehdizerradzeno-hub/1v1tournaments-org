@@ -526,7 +526,7 @@ export default function AdminScreen() {
       return undefined;
     }
 
-    if (!selectedTournament) {
+    if (!selectedTournament || selectedTournament.venueRoster) {
       return undefined;
     }
 
@@ -1879,7 +1879,8 @@ export default function AdminScreen() {
   }
 
   useEffect(() => {
-    if (!isHostApproved) {
+    // VenueScreen is the sole reader of the active venue roster.
+    if (!isHostApproved || rosterSlug?.startsWith('venue-r2-')) {
       return undefined;
     }
 
@@ -3006,12 +3007,16 @@ export default function AdminScreen() {
     { label: 'Public tournaments', href: '/tournaments', variant: 'ghost' },
   ];
 
+  // Use the account already loaded by the desk while the venue record resolves.
+  const venueHeader = rosterSlug?.startsWith('venue-r2-')
+    ? { accountOverride: playerAccount, accountLoadingOverride: playerAccountLoading }
+    : {};
   const modeTone = mode === 'unlocked' ? 'green' : mode === 'locked' ? 'rose' : 'blue';
   const hasSelectedHostEvent = Boolean(selectedTournament) && !isCreatingNewEvent;
 
   if (mode === 'unsupported' && !canShowHostConsole) {
     return (
-      <HubScreen
+      <HubScreen {...venueHeader}
         actions={actions}
         eyebrow="Private admin"
         footerNote="This browser does not expose local storage, so the private admin flow cannot persist here."
@@ -3036,7 +3041,7 @@ export default function AdminScreen() {
 
   if (mode === 'setup' && !canShowHostConsole) {
     return (
-      <HubScreen
+      <HubScreen {...venueHeader}
         actions={actions}
         eyebrow="Private admin"
         footerNote="The server allowlist is the preferred path. Browser-local passphrase access stays as the fallback."
@@ -3099,7 +3104,7 @@ export default function AdminScreen() {
 
   if (mode !== 'unlocked' && !canShowHostConsole) {
     return (
-      <HubScreen
+      <HubScreen {...venueHeader}
         actions={actions}
         eyebrow="Private admin"
         footerNote="The server allowlist is the preferred path. Browser-local passphrase access stays as the fallback."
@@ -3148,7 +3153,7 @@ export default function AdminScreen() {
   }
 
   return (
-    <HubScreen
+    <HubScreen {...venueHeader}
       actions={actions}
       eyebrow={showDraftTools ? 'Private admin' : 'Host controls'}
       footerNote={
