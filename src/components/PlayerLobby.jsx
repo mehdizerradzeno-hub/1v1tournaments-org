@@ -52,7 +52,7 @@ function PlayerAction({ event, stage, status, champion, signInPath, refresh, onJ
   if (['join', 'signin', 'username', 'verify'].includes(stage)) return (
     <CheckInScreen key={stage + '-' + (account?.id || '')} slug={event.slug}
       initialAccountMode={initialAccountMode || 'login'}
-      entry={{ event, account, stage, onJoined, onAccountChange }}/>
+      entry={{ event, account, stage, onJoined, onAccountChange, emailRecovery: status.emailRecovery }}/>
   );
   if (stage === 'joined' || stage === 'opponent') return <>
     <div className="pv-success"><Icon name="check"/> Spot confirmed</div>

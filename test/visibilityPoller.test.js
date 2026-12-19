@@ -53,3 +53,39 @@ test('visibility-aware polling pauses while hidden and refreshes on return', asy
   assert.equal(timers.size, 0);
   assert.equal(listeners.size, 0);
 });
+
+test('venue reads coalesce restore events and leave no timer after teardown', async () => {
+  const doc = new EventTarget();
+  const page = new EventTarget();
+  const timers = new Set();
+  let finish;
+  let reads = 0;
+  const stop = startVisibilityAwarePolling(() => {
+    reads++;
+    return new Promise(resolve => { finish = resolve; });
+  }, 8000, {
+    documentTarget: doc, pageTarget: page,
+    setTimer(callback, delay) {
+      assert.equal(delay, 8000);
+      timers.add(callback);
+      return callback;
+    },
+    clearTimer: id => timers.delete(id),
+  });
+  const show = persisted => page.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+  finish();
+  await Promise.resolve();
+  show(false);
+  assert.equal(reads, 1);
+  assert.equal(timers.size, 1);
+  show(true);
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(reads, 2);
+  assert.equal(timers.size, 0);
+  stop();
+  finish();
+  await Promise.resolve();
+  show(true);
+  assert.equal(timers.size, 0);
+  assert.equal(reads, 2);
+});

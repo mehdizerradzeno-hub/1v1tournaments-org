@@ -45,6 +45,7 @@ import {
 import { getTournamentMode } from '../lib/tournamentModes.js';
 import { getTournamentPlayerAction, getTournamentPlayerOutcome, getTournamentPlayerSteps } from '../lib/tournamentPlayerFlow.js';
 import {
+  fetchPlayerAccount,
   fetchTournamentPlayerStatus,
   fetchSignupSummary,
   fetchTournamentBracket,
@@ -53,6 +54,7 @@ import {
 } from '../lib/tournamentHostingClient.js';
 import { downloadLinks } from '../lib/downloadLinks.js';
 import { handleTabKeyNavigation } from '../lib/accessibleTabs.js';
+import { useHydrated } from '../lib/useHydrated.js';
 import { useVisibleNow } from '../lib/useVisibleNow.js';
 import { startVisibilityAwarePolling } from '../lib/visibilityPoller.js';
 import { theme } from '../lib/theme.js';
@@ -419,7 +421,12 @@ function matchPlayersLabel(match) {
   return teams.length ? teams.join(' vs ') : 'Players appear after seeding';
 }
 
+function canUseVenueControls(account) {
+  return account && (account.hostApproved || (!account.usernameRequired && account.emailVerified !== false));
+}
+
 export default function TournamentScreen({ slug, fromCheckIn = false, initialAccountMode }) {
+  const hydrated = useHydrated();
   const [refreshId, setRefreshId] = useState(0);
   const [receipt, setReceipt] = useState(null);
   const refresh = () => setRefreshId(n => n + 1);
@@ -445,6 +452,7 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
   useEffect(() => {
     let active = true;
 
+    let stopPolling;
     async function loadTournamentRecord() {
       if (!slug) {
         setTournamentLookup({ loading: false, error: '' });
@@ -460,6 +468,17 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
         if (active) {
           setHostedTournament(result.tournament || null);
           setTournamentLookup({ loading: false, error: '' });
+          if (result.tournament?.venueRoster) {
+            // The event lookup authorizes the URL before any protected roster read.
+            // Signed-in venue controls own their own polling. The lobby only needs counts.
+            const { account, capabilities } = await fetchPlayerAccount();
+            if (!active) return;
+            setPlayerStatus({ loading: false, error: '', data: { account, emailRecovery: Boolean(capabilities?.emailRecovery) } });
+            setBracketState({ loading: false, error: '' });
+            if (!canUseVenueControls(account)) {
+              stopPolling = startVisibilityAwarePolling(() => loadSignupSummary({ silent: true }), 15000);
+            }
+          }
         }
       } catch (error) {
         if (active) {
@@ -556,19 +575,21 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
     }
 
     let firstRefresh = true;
-    const stopPolling = startVisibilityAwarePolling(() => {
-      const silent = !firstRefresh;
-      firstRefresh = false;
-      return Promise.all([
-        loadBracket({ silent }),
-        loadSignupSummary({ silent }),
-        loadPlayerStatus({ silent }),
-      ]);
-    }, 15000);
+    if (!slug?.startsWith('venue-r2-')) {
+      stopPolling = startVisibilityAwarePolling(() => {
+        const silent = !firstRefresh;
+        firstRefresh = false;
+        return Promise.all([
+          loadBracket({ silent }),
+          loadSignupSummary({ silent }),
+          loadPlayerStatus({ silent }),
+        ]);
+      }, 15000);
+    }
 
     return () => {
       active = false;
-      stopPolling();
+      stopPolling?.();
     };
   }, [slug, seededTournament, refreshId]);
 
@@ -596,9 +617,11 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
 
   if (!tournament) {
     if (Platform.OS === 'web') return (
-      <HubScreen publicShell playerView showHero={false} stickyActions={false} title="Tournament">
+      <HubScreen publicShell playerView showHero={false} stickyActions={false} title="Tournament"
+        accountHref={hydrated && slug?.startsWith('venue-r2-') ? getSignInPath('/check-in/' + slug) : null}
+        accountLoadingOverride={slug?.startsWith('venue-r2-') ? tournamentLookup.loading : undefined}>
         <main className="pv">
-          <div className="pv-empty" role="status">
+          <div className="pv-empty pv-event-lookup" role="status">
             {tournamentLookup.loading ? 'Loading tournament…' : <>
               <h2>{tournamentLookup.error ? 'Unable to load this tournament' : 'Tournament not found'}</h2>
               {tournamentLookup.error && <button className="pv-link" onClick={refresh}>Try again</button>}
@@ -646,9 +669,9 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
   // Keep the production inline account flow and QR link. Only hand off
   // to the venue controls once the account has finished setup.
   const venueAccount = playerStatus.data?.account;
-  if (tournament.venueRoster && venueAccount && (venueAccount.hostApproved
-    || (!venueAccount.usernameRequired && venueAccount.emailVerified !== false))) {
-    return <CheckInScreen key={slug + venueAccount.id} slug={slug} initialAccountMode={initialAccountMode} />;
+  if (tournament.venueRoster && canUseVenueControls(venueAccount)) {
+    return <CheckInScreen key={slug + venueAccount.id} slug={slug} initialAccountMode={initialAccountMode}
+      venueSession={{ event: tournament, account: venueAccount }} />;
   }
   const visibleTournament = liveTournament || tournament;
   const game = getGameBySlug(visibleTournament.gameSlug);

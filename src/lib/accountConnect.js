@@ -23,6 +23,13 @@ export function resolveTournamentAccountDestination(value) {
     : '/';
 }
 
+// A verified sign-in immediately leaves the account page for this local route.
+// The destination owns its own authorization checks.
+export function returningToCheckIn(pathname, returnTo, account) {
+  return pathname === '/account' && Boolean(account) && account.emailVerified !== false
+    && resolveTournamentAccountDestination(returnTo).startsWith('/check-in/');
+}
+
 export async function prepareTournamentAccountReturn(
   returnTo,
   fetchImpl = globalThis.fetch,

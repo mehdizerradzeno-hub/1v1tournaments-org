@@ -1,12 +1,12 @@
 import { startTransition, useEffect, useState } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Link, usePathname } from 'expo-router';
+import { Link, useLocalSearchParams, usePathname } from 'expo-router';
 import Head from 'expo-router/head';
 
 import { theme } from '../lib/theme.js';
 import '../styles/publicMobileNav.css';
-import { buildTournamentAccountPath } from '../lib/accountConnect.js';
+import { buildTournamentAccountPath, returningToCheckIn } from '../lib/accountConnect.js';
 import { handleTabKeyNavigation } from '../lib/accessibleTabs.js';
 import { formatPlacement, formatResultDate, formatShortDate } from '../lib/format.js';
 import { fetchPlayerAccount, fetchTournamentEvents } from '../lib/tournamentHostingClient.js';
@@ -768,10 +768,12 @@ export function HubScreen({
   const resolvedPlayerAccountLoading = hasAccountOverride
     ? Boolean(accountLoadingOverride)
     : playerAccountLoading;
+  const { returnTo } = useLocalSearchParams();
+  const leavingForEvent = returningToCheckIn(pathname, returnTo, resolvedPlayerAccount);
   const founderAccountId = resolvedPlayerAccount?.canonicalAccountId
     || resolvedPlayerAccount?.id || null;
   const canViewFounderAnalytics = Boolean(
-    !resolvedPlayerAccountLoading &&
+    !leavingForEvent && !resolvedPlayerAccountLoading &&
     founderAccountId &&
     founderAccess?.accountId === founderAccountId &&
     founderAccess?.authorized === true
@@ -806,7 +808,7 @@ export function HubScreen({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- intentional fail-closed authorization reset
     setFounderAccess(null);
 
-    if (!isHydrated || resolvedPlayerAccountLoading || !founderAccountId) {
+    if (!isHydrated || leavingForEvent || resolvedPlayerAccountLoading || !founderAccountId) {
       return undefined;
     }
 
@@ -856,7 +858,7 @@ export function HubScreen({
         PLAYER_ACCOUNT_CHANGED_EVENT, clearAccess
       );
     };
-  }, [isHydrated, resolvedPlayerAccountLoading,
+  }, [isHydrated, leavingForEvent, resolvedPlayerAccountLoading,
       founderAccountId, resolvedPlayerAccount]);
 
   const documentTitle = getDocumentTitle(title);

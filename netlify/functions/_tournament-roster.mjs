@@ -70,10 +70,28 @@ function registrationOpen(event, state) {
     && Date.parse(event.date) > Date.now();
 }
 
+// These are self-reported handles. Ignore unspecified names and reserves until promoted.
+function repeatedHandles(rows) {
+  const seen = new Set();
+  const repeated = new Set();
+  for (const row of rows.filter(participant)) {
+    const handle = row.game_username?.trim().toLowerCase();
+    if (!handle) continue;
+    if (seen.has(handle)) repeated.add(handle);
+    seen.add(handle);
+  }
+  return repeated;
+}
+
 function view(event, state, rows, owner, admin) {
+  const repeated = admin && repeatedHandles(rows);
   const signups = rows.map(row => ({
     id: row.id, playerName: row.player_name, category: row.category,
     currentPlayer: row.account_id === owner,
+    ...(admin ? {
+      gameUsername: row.game_username,
+      duplicateHandle: participant(row) && repeated.has(row.game_username?.trim().toLowerCase()),
+    } : {}),
     ...(admin || row.account_id === owner ? { attendance: row.attendance } : {}),
   }));
   return {
@@ -148,6 +166,7 @@ async function transition(client, event, state, rows, account, admin, payload) {
       const players = rows.filter(participant);
       requireState(checkIn && players.length >= event.minimumPlayers && players.every(present),
         'Check in all participants and resolve no-shows before finalizing.');
+      requireState(!repeatedHandles(players).size, 'Resolve duplicate participant game usernames before finalizing.');
       state.phase = 'finalized';
       state.locked = true;
       return;

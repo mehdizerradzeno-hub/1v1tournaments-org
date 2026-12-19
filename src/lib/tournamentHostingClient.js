@@ -551,7 +551,7 @@ export async function venueRosterRequest(slug, admin, payload, token, expectedPl
   });
   if (response.ok && payload?.action === 'export-csv') return response.blob();
   const data = await readJsonResponse(response);
-  if (!response.ok) throw new Error(data.error || 'Roster unavailable.');
+  if (!response.ok) throw Object.assign(new Error(data?.error || 'Roster unavailable.'), { status: response.status });
   return admin ? data.rosters[0] : data;
 }
 

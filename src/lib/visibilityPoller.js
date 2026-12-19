@@ -3,6 +3,7 @@ export function startVisibilityAwarePolling(
   intervalMs,
   {
     documentTarget = globalThis.document,
+    pageTarget,
     setTimer = globalThis.setTimeout,
     clearTimer = globalThis.clearTimeout,
   } = {},
@@ -62,12 +63,20 @@ export function startVisibilityAwarePolling(
     }
   }
 
+  // Ignore initial pageshow. A restored tab may emit both resume events
+  // while its first read is in flight, which run() coalesces.
+  function handlePageShow(event) {
+    if (event.persisted) handleVisibilityChange();
+  }
+
+  pageTarget?.addEventListener?.('pageshow', handlePageShow);
   documentTarget?.addEventListener?.('visibilitychange', handleVisibilityChange);
   void run();
 
   return () => {
     stopped = true;
     clearScheduledRun();
+    pageTarget?.removeEventListener?.('pageshow', handlePageShow);
     documentTarget?.removeEventListener?.('visibilitychange', handleVisibilityChange);
   };
 }
