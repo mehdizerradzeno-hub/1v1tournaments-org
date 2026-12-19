@@ -54,6 +54,7 @@ import {
 } from '../lib/tournamentHostingClient.js';
 import { downloadLinks } from '../lib/downloadLinks.js';
 import { handleTabKeyNavigation } from '../lib/accessibleTabs.js';
+import { useHydrated } from '../lib/useHydrated.js';
 import { useVisibleNow } from '../lib/useVisibleNow.js';
 import { startVisibilityAwarePolling } from '../lib/visibilityPoller.js';
 import { theme } from '../lib/theme.js';
@@ -425,6 +426,7 @@ function canUseVenueControls(account) {
 }
 
 export default function TournamentScreen({ slug, fromCheckIn = false, initialAccountMode }) {
+  const hydrated = useHydrated();
   const [refreshId, setRefreshId] = useState(0);
   const [receipt, setReceipt] = useState(null);
   const refresh = () => setRefreshId(n => n + 1);
@@ -616,7 +618,7 @@ export default function TournamentScreen({ slug, fromCheckIn = false, initialAcc
   if (!tournament) {
     if (Platform.OS === 'web') return (
       <HubScreen publicShell playerView showHero={false} stickyActions={false} title="Tournament"
-        accountHref={slug?.startsWith('venue-r2-') ? getSignInPath('/check-in/' + slug) : null}
+        accountHref={hydrated && slug?.startsWith('venue-r2-') ? getSignInPath('/check-in/' + slug) : null}
         accountLoadingOverride={slug?.startsWith('venue-r2-') ? tournamentLookup.loading : undefined}>
         <main className="pv">
           <div className="pv-empty pv-event-lookup" role="status">
