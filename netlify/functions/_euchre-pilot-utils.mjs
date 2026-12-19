@@ -1,3 +1,4 @@
+import { rosterStore } from './_roster-storage.mjs';
 import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { getStoreWithFallback } from './_account-utils.mjs';
 import {
@@ -16,7 +17,7 @@ export async function loadEuchrePilotPolicy(tournamentSlug) {
 
   if (!slug) return null;
 
-  const store = getStoreWithFallback(PILOT_STORE_NAME, { consistency: 'strong' });
+  const store = rosterStore(PILOT_STORE_NAME);
   const policy = await store.get(pilotKey(slug), { type: 'json' });
 
   return policy ? normalizeEuchrePilotPolicy(policy) : null;
@@ -24,7 +25,7 @@ export async function loadEuchrePilotPolicy(tournamentSlug) {
 
 export async function saveEuchrePilotPolicy(policy) {
   const normalized = normalizeEuchrePilotPolicy(policy);
-  const store = getStoreWithFallback(PILOT_STORE_NAME, { consistency: 'strong' });
+  const store = rosterStore(PILOT_STORE_NAME);
 
   await store.setJSON(pilotKey(normalized.tournamentSlug), normalized, {
     metadata: {

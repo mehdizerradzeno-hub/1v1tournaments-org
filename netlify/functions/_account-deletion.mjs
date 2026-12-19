@@ -1,3 +1,6 @@
+import { rosterStore, storageFailure } from './_roster-storage.mjs';
+import { withRegistrationGuard } from './_registration-guard.mjs';
+import { retireRegistrationAccount, finishRegistrationRetirement } from './_registration-retirement.mjs';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -218,45 +221,100 @@ function anonymizeIdentityObject(value, identity, tombstoneId) {
   return { changed, value: next };
 }
 
-async function anonymizeTournamentSignups(identity, tombstoneId, options) {
-  const store = resolveStore(options, 'tournament-signups');
-  const { blobs = [] } = await store.list();
+function privacyStore(options, name) {
+  return options?.stores?.[name] || rosterStore(name);
+}
+
+function guardedPrivacyChange(slug, options, work) {
+  return withRegistrationGuard(slug, work, { store: options?.stores?.['tournament-registration-guards'] });
+}
+
+// Discovery is only a hint. Registration and withdrawal can complete while
+// this list is being read. Never copy a pre-lock snapshot to the new key.
+export async function anonymizeTournamentSignups(identity, tombstoneId, options = {}) {
+  const store = privacyStore(options, 'tournament-signups');
+  const { blobs } = await store.list();
   let changed = 0;
+  const matches = row => row?.status === 'redacting'
+    ? row.redaction?.owner === tombstoneId : identityMatches(row, identity);
 
-  for (const blob of blobs) {
-    const record = await store.get(blob.key, { type: 'json' });
-    if (!identityMatches(record, identity)) continue;
-
-    const anonymized = anonymizeIdentityObject(
-      record,
-      identity,
-      tombstoneId,
-    ).value;
-
-    const tournamentSlug = cleanText(record?.tournamentSlug);
-
-    if (!tournamentSlug) {
-      await store.delete(blob.key);
-      changed += 1;
-      continue;
-    }
-
-    const safeTombstone = tombstoneId.replace(/[^A-Za-z0-9_-]/g, '');
-    const replacementKey =
-      `${tournamentSlug}/deleted-${safeTombstone}-${changed + 1}.json`;
-
-    await store.setJSON(replacementKey, anonymized, {
-      metadata: {
-        tournamentSlug,
-        status: cleanText(anonymized?.status) || 'deleted-account',
-        createdAt: anonymized?.createdAt || new Date().toISOString(),
-      },
+  for (const { key } of blobs) {
+    const hint = await store.get(key, { type: 'json' });
+    if (!matches(hint)) continue;
+    const slug = hint.tournamentSlug || key.split('/')[0];
+    await guardedPrivacyChange(slug, options, async commit => {
+      const current = await store.getWithMetadata(key, { type: 'json' });
+      const row = current?.data;
+      if (!matches(row)) return;
+      if (!current.etag || (row.tournamentSlug && row.tournamentSlug !== slug)) throw storageFailure();
+      // Older event-scoped keys may predate the slug field. Keep their
+      // lifecycle evidence. Unscoped records have no event to attach to.
+      if (!row.tournamentSlug && !key.includes('/')) {
+        await commit(() => store.delete(key));
+        changed++;
+        return;
+      }
+      let move = row.redaction;
+      if (row.status !== 'redacting') {
+        const value = anonymizeIdentityObject(row, identity, tombstoneId).value;
+        // These fields identify the entry and its lifecycle, not the player.
+        // A username such as "registered" must never change the state.
+        for (const field of ['id', 'status', 'tournamentSlug', 'createdAt', 'updatedAt']) {
+          if (field in row) value[field] = row[field];
+        }
+        value.tournamentSlug = slug;
+        if (Array.isArray(row.withdrawals)) {
+          value.withdrawals = row.withdrawals.map(({ signupId, registeredAt, priorStatus, withdrawnAt }) =>
+            ({ signupId, registeredAt, priorStatus, withdrawnAt }));
+        }
+        move = { owner: tombstoneId, destination: slug + '/deleted-' + randomUUID() + '.json', value };
+      }
+      // First replace the source with an inactive, anonymous journal. Publishing
+      // its replacement cannot duplicate a seat. Any interrupted move is
+      // resumable using the same destination after exclusive reconciliation.
+      await commit(async () => {
+        if (row.status !== 'redacting') {
+          const staged = await store.setJSON(key, { tournamentSlug: slug, status: 'redacting', redaction: move },
+            { onlyIfMatch: current.etag });
+          if (!staged.modified || !staged.etag) throw storageFailure('roster_uncertain');
+        }
+        const { destination, value } = move;
+        const saved = await store.setJSON(destination, value, {
+          onlyIfNew: true,
+          metadata: { tournamentSlug: slug, status: value.status || 'deleted-account', createdAt: value.createdAt || new Date().toISOString() },
+        });
+        if (!saved.modified) {
+          const previous = await store.get(destination, { type: 'json' });
+          if (JSON.stringify(previous) !== JSON.stringify(value)) throw storageFailure('roster_uncertain');
+        } else if (!saved.etag) throw storageFailure('roster_uncertain');
+        await store.delete(key);
+      });
+      changed++;
     });
-
-    await store.delete(blob.key);
-    changed += 1;
   }
+  return changed;
+}
 
+async function anonymizeBrackets(identity, tombstoneId, options) {
+  const store = privacyStore(options, 'tournament-brackets');
+  const { blobs } = await store.list();
+  let changed = 0;
+  for (const { key } of blobs) {
+    const hint = await store.get(key, { type: 'json' });
+    if (!hint || !anonymizeIdentityObject(hint, identity, tombstoneId).changed) continue;
+    await guardedPrivacyChange(hint.tournamentSlug || key.replace(/\.json$/, ''), options, async commit => {
+      for (let i = 0; i < 4; i++) {
+        const current = await store.getWithMetadata(key, { type: 'json' });
+        if (!current) return;
+        if (!current.etag) throw storageFailure();
+        const next = anonymizeIdentityObject(current.data, identity, tombstoneId);
+        if (!next.changed) return;
+        const saved = await commit(() => store.setJSON(key, next.value, { onlyIfMatch: current.etag }));
+        if (saved.modified) { changed++; return; }
+      }
+      throw storageFailure();
+    });
+  }
   return changed;
 }
 
@@ -375,23 +433,23 @@ export async function deleteCanonicalAccountFootprint(account, options = {}) {
     handles: new Set([cleanText(account?.playerHandle)].filter(Boolean)),
   };
 
-  const tombstoneId =
-    cleanText(options.tombstoneId)
-    || `deleted_${randomUUID()}`;
+  const tombstoneId = await retireRegistrationAccount(account,
+    cleanText(options.tombstoneId) || `deleted_${randomUUID()}`, options.stores);
+  // Finish the signup pass before discovering brackets. An earlier generation
+  // may have committed during that pass and also needs privacy cleanup.
+  const signupsAnonymized = await anonymizeTournamentSignups(identity, tombstoneId, options);
+  const bracketsAnonymized = await anonymizeBrackets(identity, tombstoneId, options);
+  await finishRegistrationRetirement(account, options.stores);
 
   const [
     aliasesDeleted,
     authorizationsDeleted,
-    signupsAnonymized,
-    bracketsAnonymized,
     leaguesAnonymized,
     matchTicketsDeleted,
     optionalAnalyticsPreferenceDeleted,
   ] = await Promise.all([
     deleteAccountAliases(canonical, { store: aliasStore }),
     revokeSharedAuthorizations(identity, options),
-    anonymizeTournamentSignups(identity, tombstoneId, options),
-    anonymizeStore('tournament-brackets', identity, tombstoneId, options),
     anonymizeStore('leagues', identity, tombstoneId, options),
     deleteMatchingStoreRecords(
       'tournament-match-tickets',

@@ -1,13 +1,14 @@
-import { accountCanonicalId, getStoreWithFallback } from './_account-utils.mjs';
+import { rosterStore } from './_roster-storage.mjs';
+import { accountCanonicalId } from './_account-utils.mjs';
 
 // Withdrawals remain at the original key for audit and retry protection.
 // No-show, forfeit and bracket eligibility have their own existing rules.
 export function activeRegistration(row) {
-  return Boolean(row) && row.status !== 'withdrawn';
+  return Boolean(row) && row.status !== 'withdrawn' && row.status !== 'redacting';
 }
 
 export function registrationStore() {
-  return getStoreWithFallback('tournament-signups', { consistency: 'strong' });
+  return rosterStore('tournament-signups');
 }
 
 export function ownsSignup(row, account) {

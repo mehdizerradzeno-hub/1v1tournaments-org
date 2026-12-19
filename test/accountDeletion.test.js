@@ -20,8 +20,21 @@ class MemoryStore {
     return value == null ? null : structuredClone(value);
   }
 
-  async setJSON(key, value) {
+  async getWithMetadata(key) {
+    const data = await this.get(key);
+    return data && { data, etag: JSON.stringify(data) };
+  }
+
+  async set(key, body, options) {
+    return this.setJSON(key, JSON.parse(body), options);
+  }
+
+  async setJSON(key, value, { onlyIfNew, onlyIfMatch } = {}) {
+    if ((onlyIfNew && this.records.has(key)) || (onlyIfMatch && onlyIfMatch !== JSON.stringify(this.records.get(key)))) {
+      return { modified: false };
+    }
     this.records.set(key, structuredClone(value));
+    return { modified: true, etag: JSON.stringify(value) };
   }
 
   async list({ prefix = '' } = {}) {
@@ -95,6 +108,9 @@ function stores() {
       },
     }),
 
+    'registration-retirements': new MemoryStore(),
+    'registration-account-guards': new MemoryStore(),
+    'tournament-registration-guards': new MemoryStore(),
     'tournament-signups': new MemoryStore({
       'summer-cup/target.json': {
         id: 'signup-target',

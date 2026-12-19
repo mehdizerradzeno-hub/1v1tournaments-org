@@ -1,3 +1,4 @@
+import { rosterStore } from './_roster-storage.mjs';
 import { withRegistrationGuard } from './_registration-guard.mjs';
 import { activeRegistration } from './_standard-registration.mjs';
 import { createHash } from 'node:crypto';
@@ -43,8 +44,8 @@ function actorId(account, fallback = 'host-token') {
 function getStores(options = {}) {
   return {
     bracketStore: options.bracketStore || getStoreWithFallback(BRACKET_STORE_NAME, { consistency: 'strong' }),
-    eventStore: options.eventStore || getStoreWithFallback(EVENT_STORE_NAME, { consistency: 'strong' }),
-    seriesStore: options.seriesStore || getStoreWithFallback(TOURNAMENT_SERIES_STORE_NAME),
+    eventStore: options.eventStore || rosterStore(EVENT_STORE_NAME),
+    seriesStore: options.seriesStore || rosterStore(TOURNAMENT_SERIES_STORE_NAME),
     signupStore: options.signupStore || getStoreWithFallback(SIGNUP_STORE_NAME, { consistency: 'strong' }),
   };
 }
@@ -484,7 +485,7 @@ export async function applyTournamentSeriesOperation(payload = {}, account = nul
   const applied = [];
   const skipped = [...preview.skipped];
   for (const change of preview.eligible) {
-    const applyChange = async () => {
+    const applyChange = async (commit = operation => operation()) => {
       const currentEvent = await readWithEtag(stores.eventStore, eventKey(change.slug));
       const existing = currentEvent?.data;
 
@@ -514,7 +515,7 @@ export async function applyTournamentSeriesOperation(payload = {}, account = nul
         seriesRevision: nextRevision,
         updatedAt: now,
       };
-      const saved = await conditionalWrite(stores.eventStore, eventKey(change.slug), next, {
+      const saved = await commit(() => conditionalWrite(stores.eventStore, eventKey(change.slug), next, {
         metadata: {
           date: next.date,
           gameSlug: next.gameSlug,
@@ -524,7 +525,7 @@ export async function applyTournamentSeriesOperation(payload = {}, account = nul
           tournamentSlug: next.slug,
         },
         onlyIfMatch: currentEvent.etag,
-      });
+      }));
 
       if (!saved.modified) {
         const concurrent = await loadHostedTournamentRecord(change.slug, { store: stores.eventStore });

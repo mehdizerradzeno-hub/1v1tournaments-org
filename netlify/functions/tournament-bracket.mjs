@@ -1,7 +1,7 @@
+import { rosterStore as getStoreWithFallback } from './_roster-storage.mjs';
 import { guardResponse } from './_registration-guard.mjs';
 import { registrationStore } from './_standard-registration.mjs';
 import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
-import { getStore } from '@netlify/blobs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
 import {
@@ -52,17 +52,6 @@ function getMatchResultToken() {
   // broader host-admin credential. A missing dedicated game token is a
   // configuration error and must fail closed until explicitly provisioned.
   return String(process.env.TOURNAMENT_MATCH_RESULT_TOKEN || '').trim();
-}
-
-function getStoreWithFallback(name) {
-  const siteID = process.env.BLOBS_SITE_ID || process.env.NETLIFY_SITE_ID;
-  const token = process.env.BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN;
-
-  if (siteID && token) {
-    return getStore({ name, siteID, token });
-  }
-
-  return getStore(name);
 }
 
 function cleanText(value) {
@@ -1190,7 +1179,8 @@ export async function handleTournamentBracketEvent(event) {
         } catch (error) {
           return linkedLeagueError(error);
         }
-        const savedBracket = await commit(() => saveBracket(bracket));
+        const savedBracket = await commit(() => saveBracket(bracket, { onlyIfNew: true }));
+        if (savedBracket.modified === false) return json(409, { error: 'Bracket already committed.' });
 
         return json(201, { ok: true, bracket: savedBracket });
       });

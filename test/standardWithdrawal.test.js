@@ -9,6 +9,8 @@ import { handleTournamentSettingsEvent } from '../netlify/functions/tournament-s
 import { loadTournamentSignups } from '../netlify/functions/tournament-player-status.mjs';
 import { runTournamentReminders } from '../netlify/functions/tournament-reminders.mjs';
 import { withRegistrationGuard } from '../netlify/functions/_registration-guard.mjs';
+import { anonymizeTournamentSignups } from '../netlify/functions/_account-deletion.mjs';
+import { retireRegistrationAccount, finishRegistrationRetirement } from '../netlify/functions/_registration-retirement.mjs';
 import { registrationStore } from '../netlify/functions/_standard-registration.mjs';
 
 const accounts = Array.from({ length: 10 }, (_, i) => ({
@@ -52,6 +54,10 @@ function fixture(t, gameSlug, cap = 2) {
       const prefix = url.searchParams.get('prefix') || '';
       return Response.json({ blobs: [...data.keys()].filter(k => k.startsWith(path + '/' + prefix))
         .map(k => ({ key: k.slice(path.length + 1) })) });
+    }
+    if (req.method === 'DELETE') {
+      data.delete(path);
+      return new Response(null, { status: 204 });
     }
     if (req.method === 'PUT') {
       const row = await req.json();
@@ -281,4 +287,137 @@ test('Host lock and withdrawal have a consistent ordering', async t => {
   assert.equal(summary.canWithdraw, false);
   assert.equal(summary.signupCount, withdrawal.status === 200 ? 0 : 1);
   assert.equal((await f.join(1)).status, 403);
+});
+
+for (const game of ['spades', 'euchre']) {
+  test(game + ' | reminder workers serialize receipts and rejoining keeps delivery identity', async t => {
+    const f = fixture(t, game);
+    const id = (await f.join(0)).signup.id;
+    await f.leave(0, id);
+    assert.equal((await runTournamentReminders()).sent, 0);
+    const second = (await f.join(0, id)).signup.id;
+    const reports = await Promise.all([runTournamentReminders(), runTournamentReminders()]);
+    assert.equal(reports[0].sent + reports[1].sent, 1);
+    await f.leave(0, second);
+    await f.join(0, second);
+    assert.equal((await runTournamentReminders()).sent, 0);
+    assert.deepEqual(f.mail, [accounts[0].email]);
+  });
+}
+
+const retiring = accounts[0];
+const identity = {
+  ids: new Set([retiring.id, retiring.canonicalAccountId]),
+  email: retiring.email, names: new Set(), handles: new Set([retiring.playerHandle]),
+};
+
+for (const game of ['spades', 'euchre']) {
+  test(game + ' | delayed anonymization reads the withdrawal committed after discovery', async t => {
+    const f = fixture(t, game);
+    const id = (await f.join(0)).signup.id;
+    const store = registrationStore();
+    let injected = false;
+    const delayed = {
+      ...store,
+      async get(key, opts) {
+        const snapshot = await store.get(key, opts);
+        if (!injected) {
+          injected = true;
+          assert.equal((await f.leave(0, id)).status, 200);
+        }
+        return snapshot;
+      },
+    };
+    assert.equal(await anonymizeTournamentSignups(identity, 'deleted', {
+      stores: { 'tournament-signups': delayed },
+    }), 1);
+    assert.ok(injected);
+    assert.equal((await f.roster()).length, 0);
+    assert.equal(f.rows().length, 1);
+    const [row] = f.rows();
+    assert.equal(row.status, 'withdrawn');
+    assert.equal(row.id, id);
+    assert.equal(row.withdrawals.length, 1);
+    assert.equal(row.withdrawals[0].signupId, id);
+    assert.equal(row.accountId, 'deleted');
+    assert.equal(row.canonicalAccountId, 'deleted');
+    assert.ok(!JSON.stringify(row).includes(retiring.email));
+  });
+
+  test(game + ' | account barrier protects first join and withdrawn generations across retries', async t => {
+    const f = fixture(t, game);
+    const id = (await f.join(0)).signup.id;
+    await f.leave(0, id);
+    const pending = await retireRegistrationAccount(retiring, 'first');
+    assert.equal(await retireRegistrationAccount(retiring, 'second'), pending);
+    assert.equal((await f.join(0, id)).code, 'registration_retired');
+    assert.equal(await anonymizeTournamentSignups(identity, pending), 1);
+    await finishRegistrationRetirement(retiring);
+    assert.equal((await f.join(0)).code, 'registration_retired');
+    assert.equal(await anonymizeTournamentSignups(identity, pending), 0);
+    assert.equal((await f.join(1)).status, 201);
+    assert.equal((await f.roster()).length, 1);
+    assert.equal(f.rows().find(row => row.status === 'withdrawn').withdrawals[0].signupId, id);
+  });
+
+  test(game + ' | interrupted anonymous move resumes exactly once after manual reconciliation', async t => {
+    const f = fixture(t, game);
+    const id = (await f.join(0)).signup.id;
+    await f.leave(0, id);
+    const store = registrationStore();
+    const interrupted = {
+      ...store,
+      async setJSON(key, value, opts) {
+        const result = await store.setJSON(key, value, opts);
+        if (key.includes('/deleted-')) throw new Error('lost response');
+        return result;
+      },
+    };
+    await assert.rejects(anonymizeTournamentSignups(identity, 'deleted', {
+      stores: { 'tournament-signups': interrupted },
+    }), /lost response/);
+    assert.equal((await f.roster()).length, 0);
+    assert.equal(f.rows().length, 2);
+    const marker = f.rows().find(r => r.status === 'redacting');
+    assert.deepEqual(marker.redaction.value, f.rows().find(r => r.status === 'withdrawn'));
+    const path = 'tournament-registration-guards/' + f.slug + '.json';
+    assert.ok(JSON.parse(f.data.get(path).body).held);
+    // Quiescent simulator only. There is no application unlock on timeout.
+    f.data.delete(path);
+    assert.equal(await anonymizeTournamentSignups(identity, 'deleted'), 1);
+    assert.equal(f.rows().length, 1);
+    assert.equal(f.rows()[0].withdrawals[0].signupId, id);
+    assert.equal(await anonymizeTournamentSignups(identity, 'deleted'), 0);
+  });
+}
+
+test('An uncertain mail submission is quarantined across later reminder runs', async t => {
+  const f = fixture(t, 'spades');
+  await f.join(0);
+  const send = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) === 'https://api.resend.com/emails') {
+      calls++;
+      throw Error('unknown delivery');
+    }
+    return send(url, init);
+  };
+  assert.equal((await runTournamentReminders()).failed, 1);
+  assert.equal((await runTournamentReminders()).failed, 1);
+  assert.equal(calls, 1);
+});
+
+test('legacy email-only membership retains its event key and generation after redaction', async t => {
+  const f = fixture(t, 'spades');
+  await registrationStore().setJSON(f.slug + '/legacy.json', {
+    id: 'legacy-entry', contactEmail: retiring.email, status: 'registered', notes: 'private',
+  });
+  assert.equal(await anonymizeTournamentSignups(identity, 'deleted'), 1);
+  const [row] = f.rows();
+  assert.equal(row.tournamentSlug, f.slug);
+  assert.equal(row.id, 'legacy-entry');
+  assert.equal(row.contactEmail, '');
+  assert.equal(row.notes, '');
+  assert.equal((await f.roster()).length, 1);
 });

@@ -1,3 +1,4 @@
+import { rosterStore } from './_roster-storage.mjs';
 import { accountCanonicalId, cleanText, getStoreWithFallback } from './_account-utils.mjs';
 import {
   TOURNAMENT_CONTEXT_SCHEMA_VERSION,
@@ -288,7 +289,7 @@ export async function deleteHostedTournament(tournamentSlug, options = {}) {
     return { deleted: false, notFound: true, tournament: null };
   }
 
-  const store = options.store || getStoreWithFallback(STORE_NAME);
+  const store = options.store || rosterStore(STORE_NAME);
   const bracketStore = options.bracketStore || getStoreWithFallback('tournament-brackets');
   const existing = await store.get(eventKey(slug), { type: 'json' });
   const seededTournament = siteData.tournaments.find((tournament) => tournament.slug === slug) || null;
@@ -343,7 +344,7 @@ export async function deleteHostedTournament(tournamentSlug, options = {}) {
 }
 
 export async function saveHostedTournament(tournament, account = null, options = {}) {
-  const store = options.store || getStoreWithFallback(STORE_NAME, { consistency: 'strong' });
+  const store = options.store || rosterStore(STORE_NAME);
   const updatedAt = options.updatedAt || new Date().toISOString();
   const existing = await store.get(eventKey(tournament?.slug), { type: 'json' });
   assertManualTournamentMutationAllowed(existing);
@@ -397,7 +398,7 @@ export async function createHostedTournament(tournament, account = null, options
     };
   }
 
-  const store = options.store || getStoreWithFallback(STORE_NAME);
+  const store = options.store || rosterStore(STORE_NAME);
   const updatedAt = options.updatedAt || new Date().toISOString();
   const nextTournament = tournamentForWrite(tournament, account, updatedAt);
   const result = await writeNewTournament(store, eventKey(slug), nextTournament);

@@ -1,3 +1,4 @@
+import { withActiveRegistrationAccount } from './_registration-retirement.mjs';
 import { guardResponse } from './_registration-guard.mjs';
 import { isLeagueTournament } from '../../src/lib/tournamentLifecycle.js';
 import { activeRegistration, ownsSignup, registrationStore } from './_standard-registration.mjs';
@@ -363,18 +364,20 @@ export async function handleTournamentSignupEvent(event, dependencies = {}) {
       if (window.message) return json(403, { error: window.message, code: 'registration_locked' });
 
       const now = new Date().toISOString();
-      const save = async (record, status) => {
-        const started = tournamentStartedMessage(window.date);
-        if (started) return json(403, { error: started, code: 'registration_locked' });
-        const saved = await commit(() => store.setJSON(key, record, {
-          ...(loaded ? { onlyIfMatch: loaded.etag } : { onlyIfNew: true }),
-          metadata: { tournamentSlug, status: record.status, createdAt: record.createdAt },
-        }));
-        if (saved.modified !== true) return stale();
-        if (matches.length) matches[0].row = record;
-        else rows.push({ key, row: record });
-        return response(status, withdrawing ? null : record);
-      };
+      const save = (record, status) => withActiveRegistrationAccount(account,
+        () => json(403, { code: 'registration_retired', error: 'This account cannot register.' }),
+        async accountCommit => {
+          const started = tournamentStartedMessage(window.date);
+          if (started) return json(403, { error: started, code: 'registration_locked' });
+          const saved = await commit(() => accountCommit(() => store.setJSON(key, record, {
+            ...(loaded ? { onlyIfMatch: loaded.etag } : { onlyIfNew: true }),
+            metadata: { tournamentSlug, status: record.status, createdAt: record.createdAt },
+          })));
+          if (saved.modified !== true) return stale();
+          if (matches.length) matches[0].row = record;
+          else rows.push({ key, row: record });
+          return response(status, withdrawing ? null : record);
+        });
 
       if (withdrawing) {
         // One conditional write changes membership and appends the audit event.
