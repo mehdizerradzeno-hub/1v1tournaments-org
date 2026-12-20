@@ -1226,6 +1226,8 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     flexGrow: 1,
+    width: '100%',
+    alignItems: 'stretch',
     paddingBottom: 40,
   },
   scrollContentWithStickyActions: {
@@ -1238,7 +1240,7 @@ const styles = StyleSheet.create({
     paddingBottom: 166,
   },
   page: {
-    width: '100%', maxWidth: 1200, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 12,
+    width: '100vw', maxWidth: 1200, alignSelf: 'center', flexShrink: 1, minWidth: 0, boxSizing: 'border-box', paddingHorizontal: 20, paddingTop: 12,
   },
   pageLaptop: {
     maxWidth: 1280, paddingHorizontal: 32, paddingTop: 16,
