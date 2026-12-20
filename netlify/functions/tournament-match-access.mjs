@@ -1,3 +1,4 @@
+import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { assignedPilotSeat, privateAssignmentBracket, currentEvent, isPrivateEvent, privateMember, accountMayView, hiddenTournament } from './_tournament-access.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -152,11 +153,11 @@ function findPlayerSeat(match, account, signup = null) {
 }
 
 async function loadTournamentSignups(tournamentSlug) {
-  const store = getStoreWithFallback('tournament-signups');
+  const store = registrationStore();
   const { blobs } = await store.list({ prefix: `${tournamentSlug}/` });
   const signups = await Promise.all(blobs.map((blob) => store.get(blob.key, { type: 'json' })));
 
-  return signups.filter((signup) => signup && !isHostSignup(signup));
+  return signups.filter((signup) => activeRegistration(signup) && !isHostSignup(signup));
 }
 
 async function findSignupForAccount(tournamentSlug, account) {

@@ -1,4 +1,5 @@
-import { getStoreWithFallback, cleanText } from './_account-utils.mjs';
+import { rosterStore, storageFailure } from './_roster-storage.mjs';
+import { cleanText } from './_account-utils.mjs';
 
 export const REGISTRATION_STATUSES = new Set(['open', 'closed', 'coming-soon']);
 export const TOURNAMENT_SETTINGS_SCHEMA_VERSION = 1;
@@ -111,13 +112,13 @@ export async function loadTournamentSettings(tournamentSlug) {
     return null;
   }
 
-  const store = getStoreWithFallback('tournament-settings');
+  const store = rosterStore('tournament-settings');
   const settings = await store.get(settingsKey(slug), { type: 'json' });
   return normalizeStoredSettings(settings);
 }
 
 export async function saveTournamentSettings(settings, account = null) {
-  const store = getStoreWithFallback('tournament-settings');
+  const store = rosterStore('tournament-settings');
   const updatedAt = new Date().toISOString();
   const nextSettings = {
     ...settings,
@@ -125,7 +126,7 @@ export async function saveTournamentSettings(settings, account = null) {
     updatedBy: account?.email || 'token',
   };
 
-  await store.setJSON(settingsKey(settings.tournamentSlug), nextSettings, {
+  const saved = await store.setJSON(settingsKey(settings.tournamentSlug), nextSettings, {
     metadata: {
       tournamentSlug: settings.tournamentSlug,
       registrationStatus: settings.registrationStatus,
@@ -133,6 +134,10 @@ export async function saveTournamentSettings(settings, account = null) {
     },
   });
 
+  const current = await store.getWithMetadata(settingsKey(settings.tournamentSlug), { type: 'json' });
+  if (!current || current.etag !== saved.etag || current.data.registrationStatus !== nextSettings.registrationStatus) {
+    throw storageFailure('roster_uncertain');
+  }
   return nextSettings;
 }
 
@@ -143,6 +148,6 @@ export async function deleteTournamentSettings(tournamentSlug) {
     return;
   }
 
-  const store = getStoreWithFallback('tournament-settings');
+  const store = rosterStore('tournament-settings');
   await store.delete(settingsKey(slug));
 }

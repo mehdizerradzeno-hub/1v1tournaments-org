@@ -4,6 +4,7 @@ import { Buffer } from 'node:buffer';
 import { readFileSync } from 'node:fs';
 import { connectLambda, getStore, setEnvironmentContext } from '@netlify/blobs';
 import { handleNetlifyWebRequest } from '../netlify/functions/_netlify-web-handler.mjs';
+import playerAccount from '../netlify/functions/player-account.mjs';
 import leagues from '../netlify/functions/euchre-leagues.mjs';
 import bracket from '../netlify/functions/tournament-bracket.mjs';
 import matchAccess from '../netlify/functions/tournament-match-access.mjs';
@@ -65,7 +66,7 @@ test('Web adapter preserves JSON, authentication, query, status and response hea
 });
 
 test('all league-facing deployed entry points select the native API and retain preflight and invalid-JSON behavior', async () => {
-  for (const [name, handler] of [['euchre-leagues', leagues], ['tournament-bracket', bracket], ['tournament-match-access', matchAccess]]) {
+  for (const [name, handler] of [['player-account', playerAccount], ['euchre-leagues', leagues], ['tournament-bracket', bracket], ['tournament-match-access', matchAccess]]) {
     const source = readFileSync(new URL(`../netlify/functions/${name}.mjs`, import.meta.url), 'utf8');
     assert.match(source, /export default function netlifyHandler/);
     assert.doesNotMatch(source, /export (?:async )?function handler\b|export const handler\b|connectLambda/);

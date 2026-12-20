@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { watchRegistration } from '../lib/registrationChanges.js';
+import { useEffect, useRef, useState } from 'react';
+import { fetchSignupSummary } from '../lib/tournamentHostingClient.js';
 import { useRouter } from 'expo-router';
 import { eventFromInvite, searchSchedule } from '../lib/playerEntry.js';
 import { formatDateLine } from '../lib/format.js';
@@ -46,23 +48,61 @@ export function EventDate({ event }) {
   return <>{formatDateLine(event.date, event.timeZone || undefined, event.timeZoneLabel || event.timeZone || 'ET').replace(' • ', ' · ')}</>;
 }
 
-function ScheduleItem({ event, now }) {
+// Only request status for visible standard events. Refresh on a schedule
+// update, restored page or a write in a sibling tab. No extra polling timer.
+function ScheduleItem({ event, now, feed }) {
+  const item = useRef(null);
+  const [seat, setSeat] = useState(null);
+  useEffect(() => {
+    if (event.status === 'live' || event.slug.startsWith('venue-r2-')
+      || !['spades', 'euchre'].includes(event.gameSlug)) return;
+    let version = 0;
+    let visible = false;
+    const load = (changed = false) => {
+      const request = ++version;
+      if (!changed && (!visible || document.hidden)) return;
+      fetchSignupSummary({ slug: event.slug, card: true }).then(summary => {
+        if (version === request) setSeat({
+          count: summary.signupCount,
+          registered: summary.registered,
+        });
+      }).catch(() => { if (version === request) setSeat(null); });
+    };
+    const sync = e => {
+      if (e.persisted) load();
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      if (visible) load();
+    });
+    observer.observe(item.current);
+    const unsubscribe = watchRegistration(event.slug, () => load(true));
+    window.addEventListener('pageshow', sync);
+    return () => {
+      version++;
+      observer.disconnect();
+      unsubscribe();
+      window.removeEventListener('pageshow', sync);
+    };
+  }, [event.slug, event.status, event.gameSlug, feed]);
+  const registered = seat?.registered && event.status !== 'live';
+  const count = seat?.count ?? event.registeredCount;
   const game = getPublicGamePresentation(event.gameSlug);
-  const action = getPublicEventAction(event, game);
+  const action = getPublicEventAction({ ...event, registeredCount: count }, game);
   const live = event.status === 'live';
-  const join = !live && new Date(event.date).getTime() > now && action.label === 'Register';
-  const label = live ? 'View bracket' : join ? 'Join' : 'View event';
+  const join = !registered && !live && new Date(event.date).getTime() > now && action.label === 'Register';
+  const label = registered ? 'Manage' : live ? 'View bracket' : join ? 'Join' : 'View event';
   const path = join ? action.href : '/tournaments/' + event.slug;
-  return <li>
+  return <li ref={item}>
     <a className="pv-event" href={path}>
       <EventSuit game={event.gameSlug}/>
       <div className="pv-name">
-        <div className="pv-meta">{game.shortName} <span aria-hidden="true">·</span> <span className={live || join ? 'pv-open' : ''}>{live ? 'Live now' : join ? 'Open' : event.registrationStatus === 'closed' ? 'Registration closed' : 'Scheduled'}</span></div>
+        <div className="pv-meta">{game.shortName} <span aria-hidden="true">·</span> <span className={registered || live || join ? 'pv-open' : ''}>{registered ? 'Registered' : live ? 'Live now' : join ? 'Open' : event.registrationStatus === 'closed' ? 'Registration closed' : 'Scheduled'}</span></div>
         <h3>{event.title}</h3>
         <div className="pv-fact"><Icon name="calendar" size={16}/><EventDate event={event}/></div>
       </div>
       <div className="pv-seats">
-        {event.rosterCap && <span className="pv-fact"><Icon name="players" size={17}/>{event.registeredCount == null ? event.rosterCap + ' seats' : event.registeredCount + ' / ' + event.rosterCap + ' players'}</span>}
+        {event.rosterCap && <span className="pv-fact"><Icon name="players" size={17}/>{count == null ? event.rosterCap + ' seats' : count + ' / ' + event.rosterCap + ' players'}</span>}
         {event.format && <span>{event.format.replaceAll('-', ' ')}</span>}
       </div>
       <span className={join ? 'pv-primary' : 'pv-secondary'}>{label}<Icon name="arrow" size={17}/></span>
@@ -130,7 +170,7 @@ export function PlayerDirectory({ events, now, activeGame, selectGame, feed, rel
             <Icon name="calendar" size={26}/><div><h3>{query.trim() ? 'No matching events' : 'No upcoming ' + (activeGame === 'all' ? '' : getPublicGamePresentation(activeGame)?.shortName + ' ') + 'tournaments'}</h3>
             <p>{query.trim() || activeGame !== 'all' ? 'Try a different name or game.' : 'Private events open directly from your invitation.'}</p></div>
             {query.trim() || activeGame !== 'all' ? <button type="button" className="pv-link" onClick={() => { setQuery(''); setError(''); selectGame('all'); }}>Clear filters</button> : <a className="pv-link" href="/games">Browse games <Icon name="arrow" size={16}/></a>}
-          </div> : <ul className="pv-events">{filtered.map(event => <ScheduleItem key={event.slug} event={event} now={now}/>)}</ul>}
+          </div> : <ul className="pv-events">{filtered.map(event => <ScheduleItem key={event.slug} event={event} now={now} feed={feed.events}/>)}</ul>}
         </>}
       </div>
       <div className="pv-bottom"><a href="/hosting"><Icon name="cup" size={18}/> Host a tournament</a><a href="/results">Past results <Icon name="arrow" size={16}/></a></div>

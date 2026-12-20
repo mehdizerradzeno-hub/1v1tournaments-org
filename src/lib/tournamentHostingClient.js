@@ -309,8 +309,8 @@ export function verifyPlayerEmail(payload) {
   return postPlayerAccountAction('verify-email', payload);
 }
 
-export async function fetchSignupSummary({ slug }) {
-  const query = slug ? `?slug=${encodeURIComponent(slug)}` : '';
+export async function fetchSignupSummary({ slug, card = false }) {
+  const query = slug ? `?slug=${encodeURIComponent(slug)}${card ? '&view=card' : ''}` : '';
   const endpoint = `${readEndpoint(SIGNUP_ENDPOINT)}${query}`;
   const response = await fetch(endpoint, {
     credentials: readCredentials(endpoint),

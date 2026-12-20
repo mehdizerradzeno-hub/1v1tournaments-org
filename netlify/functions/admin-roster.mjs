@@ -1,3 +1,5 @@
+import { guardResponse } from './_registration-guard.mjs';
+import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { venueRequest } from './_tournament-roster.mjs';
 import { getStore } from '@netlify/blobs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
@@ -47,7 +49,7 @@ function getStoreWithFallback(name) {
 }
 
 function getSignupStore() {
-  return getStoreWithFallback('tournament-signups');
+  return registrationStore();
 }
 
 function getBracketStore() {
@@ -93,7 +95,7 @@ async function loadSignups(store, requestedSlug) {
     blobs.map((blob) => store.get(blob.key, { type: 'json' })),
   );
 
-  return signups.filter(Boolean);
+  return signups.filter(activeRegistration);
 }
 
 async function deleteTournamentSignups(store, tournamentSlug) {
@@ -189,13 +191,15 @@ export async function handleAdminRosterEvent(event) {
         return json(400, { error: 'Choose a tournament before clearing test data.' });
       }
 
-      const result = await safelyClearTournament(tournamentSlug, adminCheck.method);
+      return await guardResponse(tournamentSlug, json, async () => {
+        const result = await safelyClearTournament(tournamentSlug, adminCheck.method);
 
-      return json(200, {
-        ok: true,
-        hostAuth: adminCheck.method,
-        ...result,
-        bracket: null,
+        return json(200, {
+          ok: true,
+          hostAuth: adminCheck.method,
+          ...result,
+          bracket: null,
+        });
       });
     }
 

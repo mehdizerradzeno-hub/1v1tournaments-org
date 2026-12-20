@@ -1,3 +1,5 @@
+import { rosterStore } from './_roster-storage.mjs';
+import { activeRegistration, registrationStore } from './_standard-registration.mjs';
 import { getStoreWithFallback } from './_account-utils.mjs';
 import {
   buildEuchrePilotReadiness,
@@ -15,7 +17,7 @@ export async function loadEuchrePilotPolicy(tournamentSlug) {
 
   if (!slug) return null;
 
-  const store = getStoreWithFallback(PILOT_STORE_NAME);
+  const store = rosterStore(PILOT_STORE_NAME);
   const policy = await store.get(pilotKey(slug), { type: 'json' });
 
   return policy ? normalizeEuchrePilotPolicy(policy) : null;
@@ -23,7 +25,7 @@ export async function loadEuchrePilotPolicy(tournamentSlug) {
 
 export async function saveEuchrePilotPolicy(policy) {
   const normalized = normalizeEuchrePilotPolicy(policy);
-  const store = getStoreWithFallback(PILOT_STORE_NAME);
+  const store = rosterStore(PILOT_STORE_NAME);
 
   await store.setJSON(pilotKey(normalized.tournamentSlug), normalized, {
     metadata: {
@@ -39,8 +41,8 @@ export async function saveEuchrePilotPolicy(policy) {
 }
 
 export async function loadEuchrePilotReadiness(policy) {
-  const signupStore = getStoreWithFallback('tournament-signups');
-  const bracketStore = getStoreWithFallback('tournament-brackets');
+  const signupStore = registrationStore();
+  const bracketStore = getStoreWithFallback('tournament-brackets', { consistency: 'strong' });
   const { blobs } = await signupStore.list({ prefix: `${policy.tournamentSlug}/` });
   const [signupReads, bracket] = await Promise.all([
     Promise.all(blobs.map((blob) => signupStore.get(blob.key, { type: 'json' }))),
@@ -49,7 +51,7 @@ export async function loadEuchrePilotReadiness(policy) {
 
   return buildEuchrePilotReadiness({
     policy,
-    signups: signupReads.filter(Boolean),
+    signups: signupReads.filter(activeRegistration),
     bracket,
   });
 }

@@ -1,7 +1,7 @@
 import { redactVenueAccount } from './_tournament-roster.mjs';
 import { randomUUID } from 'node:crypto';
 
-import { connectLambda } from '@netlify/blobs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
 import {
   accountCanonicalId,
@@ -504,11 +504,11 @@ export async function resetAccountPassword(payload, options = {}) {
   );
 }
 
-export async function handler(event) {
-  if (event.blobs) {
-    connectLambda(event);
-  }
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handlePlayerAccountEvent);
+}
 
+export async function handlePlayerAccountEvent(event) {
   if (event.httpMethod === 'OPTIONS') {
     return json(204, {});
   }
@@ -615,6 +615,8 @@ export async function handler(event) {
 
     return json(400, { error: 'Choose a supported player account action.' });
   } catch (error) {
+    if (error.code === 'roster_busy') return json(409, { code: error.code, error: error.message });
+    if (['roster_uncertain', 'roster_unavailable'].includes(error.code)) return json(503, { code: error.code, error: error.message });
     console.error('Player account action failed', error);
     return json(500, { error: 'Player accounts are not available yet.' });
   }

@@ -188,7 +188,7 @@
   .pv-event .pv-suit svg {width:21px}.pv h3 {font-size:18px}
   .pv-name .pv-fact {font-size:13px;gap:5px;line-height:1.4}.pv-meta {font-size:12px}
   .pv-event :is(.pv-primary,.pv-secondary) {grid-column:1/-1;width:100%;min-height:44px}
-  .pv-seats {display:flex;flex-wrap:wrap;grid-column:1/-1;align-items:center;font-size:12px;justify-content:space-between}
+  .pv-seats {width:100%;display:flex;flex-wrap:wrap;grid-column:1/-1;align-items:center;font-size:12px;justify-content:space-between}
   .pv-seats .pv-fact {font-size:12px;gap:5px}
   .pv-event>strong+svg {display:none}
   .pv-bottom {font-size:13px}.pv-bottom a {gap:5px}
@@ -208,4 +208,18 @@
   .pv-hero .table-art {top:18%;width:53%}.pv-search .pv-primary {padding:10px}
   .pv-search input::placeholder {font-size:12px}
   .pv-filters button {gap:4px}
+}
+
+.pv-withdraw {
+  width:min(400px,calc(100vw - 32px)); max-height:calc(100dvh - 32px); margin:auto;
+  border:1px solid #486056; border-radius:18px; padding:22px; color:inherit;
+  background:#101b19; overflow-wrap:anywhere;
+}
+.pv-withdraw[open] {display:flex;flex-direction:column;gap:16px}
+.pv-withdraw::backdrop {background:rgba(3,10,9,.78)}
+.pv .pv-withdraw .pv-primary {background:#ffc3b7;white-space:normal}
+.pv .pv-panel .pv-form .pv-swap.pv-link {min-height:44px}
+@media (max-height:360px) {
+  .pv-withdraw[open] {gap:10px;padding:15px}
+  .pv-withdraw h2 {font-size:22px}
 }

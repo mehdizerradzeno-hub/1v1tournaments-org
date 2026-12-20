@@ -1,5 +1,7 @@
+import { rosterStore as getStoreWithFallback } from './_roster-storage.mjs';
+import { guardResponse } from './_registration-guard.mjs';
+import { registrationStore } from './_standard-registration.mjs';
 import { hiddenTournament, mayViewSlug } from './_tournament-access.mjs';
-import { getStore } from '@netlify/blobs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
 import {
@@ -50,17 +52,6 @@ function getMatchResultToken() {
   // broader host-admin credential. A missing dedicated game token is a
   // configuration error and must fail closed until explicitly provisioned.
   return String(process.env.TOURNAMENT_MATCH_RESULT_TOKEN || '').trim();
-}
-
-function getStoreWithFallback(name) {
-  const siteID = process.env.BLOBS_SITE_ID || process.env.NETLIFY_SITE_ID;
-  const token = process.env.BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN;
-
-  if (siteID && token) {
-    return getStore({ name, siteID, token });
-  }
-
-  return getStore(name);
 }
 
 function cleanText(value) {
@@ -624,7 +615,7 @@ export function buildThreePlayerTwoLifeBracket({ tournamentSlug, signups, includ
 }
 
 async function loadTournamentSignups(tournamentSlug) {
-  const store = getStoreWithFallback('tournament-signups');
+  const store = registrationStore();
   const { blobs } = await store.list({ prefix: `${tournamentSlug}/` });
   const signups = await Promise.all(blobs.map((blob) => store.get(blob.key, { type: 'json' })));
 
@@ -1123,73 +1114,76 @@ export async function handleTournamentBracketEvent(event) {
         return adminCheck.error;
       }
 
-      if (await isHostedTournamentDeleted(tournamentSlug)) {
-        return json(410, {
-          error: 'This tournament has been deleted and cannot generate a new bracket.',
-          code: 'tournament_deleted',
-        });
-      }
+      return await guardResponse(tournamentSlug, json, async commit => {
+        if (await isHostedTournamentDeleted(tournamentSlug)) {
+          return json(410, {
+            error: 'This tournament has been deleted and cannot generate a new bracket.',
+            code: 'tournament_deleted',
+          });
+        }
 
-      const tournament = await loadTournamentForBracket(tournamentSlug);
-      if (tournament?.competitionMeta?.raw?.leagueFormatVersion === 'euchre-1v1-season-v1') {
-        return json(409, { error: 'League game brackets are managed by the league.', code: 'league_managed_bracket' });
-      }
-      const checkInStatus = checkInOpenStatus(tournament);
+        const tournament = await loadTournamentForBracket(tournamentSlug);
+        if (tournament?.competitionMeta?.raw?.leagueFormatVersion === 'euchre-1v1-season-v1') {
+          return json(409, { error: 'League game brackets are managed by the league.', code: 'league_managed_bracket' });
+        }
+        const checkInStatus = checkInOpenStatus(tournament);
 
-      if (!checkInStatus.open && payload.allowEarly !== true) {
-        return json(403, {
-          error: checkInStatus.error,
-          opensAt: checkInStatus.opensAt?.toISOString(),
-        });
-      }
+        if (!checkInStatus.open && payload.allowEarly !== true) {
+          return json(403, {
+            error: checkInStatus.error,
+            opensAt: checkInStatus.opensAt?.toISOString(),
+          });
+        }
 
-      const signups = await loadTournamentSignups(tournamentSlug);
+        const signups = await loadTournamentSignups(tournamentSlug);
 
-      if (signups.length < 2) {
-        return json(400, { error: 'At least two signups are required before generating a bracket.' });
-      }
+        if (signups.length < 2) {
+          return json(400, { error: 'At least two signups are required before generating a bracket.' });
+        }
 
-      const tournamentMode = await loadTournamentMode(tournamentSlug);
+        const tournamentMode = await loadTournamentMode(tournamentSlug);
 
-      if (tournamentMode.value === 'four-player-double-elimination' && signups.length !== 4) {
-        return json(400, {
-          error: '4-Man Double Elimination requires exactly four registered players before generating a bracket.',
-        });
-      }
+        if (tournamentMode.value === 'four-player-double-elimination' && signups.length !== 4) {
+          return json(400, {
+            error: '4-Man Double Elimination requires exactly four registered players before generating a bracket.',
+          });
+        }
 
-      if (tournamentMode.value === 'three-player-two-life' && signups.length !== 3) {
-        return json(400, {
-          error: '3-Man Two-Life requires exactly three registered players before generating a bracket.',
-        });
-      }
+        if (tournamentMode.value === 'three-player-two-life' && signups.length !== 3) {
+          return json(400, {
+            error: '3-Man Two-Life requires exactly three registered players before generating a bracket.',
+          });
+        }
 
-      if (!canGenerateTournamentMode(tournamentMode.value)) {
-        return json(400, {
-          error: `${tournamentMode.label} is saved for this event, but bracket generation for that mode is not wired yet.`,
-        });
-      }
+        if (!canGenerateTournamentMode(tournamentMode.value)) {
+          return json(400, {
+            error: `${tournamentMode.label} is saved for this event, but bracket generation for that mode is not wired yet.`,
+          });
+        }
 
-      const bracket = tournamentMode.value === 'four-player-double-elimination'
-        ? buildFourPlayerDoubleEliminationBracket({ tournamentSlug, signups, includeAdminFields: true, gameSlug: tournament?.gameSlug })
-        : tournamentMode.value === 'three-player-two-life'
-          ? buildThreePlayerTwoLifeBracket({ tournamentSlug, signups, includeAdminFields: true, gameSlug: tournament?.gameSlug })
-          : buildBracket({ tournamentSlug, signups, includeAdminFields: true, gameSlug: tournament?.gameSlug });
+        const bracket = tournamentMode.value === 'four-player-double-elimination'
+          ? buildFourPlayerDoubleEliminationBracket({ tournamentSlug, signups, includeAdminFields: true, gameSlug: tournament?.gameSlug })
+          : tournamentMode.value === 'three-player-two-life'
+            ? buildThreePlayerTwoLifeBracket({ tournamentSlug, signups, includeAdminFields: true, gameSlug: tournament?.gameSlug })
+            : buildBracket({ tournamentSlug, signups, includeAdminFields: true, gameSlug: tournament?.gameSlug });
 
-      try {
-        // League fixtures are intentionally one assigned head-to-head event in
-        // this release. Tournament-placement points require a separately
-        // approved and versioned scoring contract.
-        await validateLinkedLeagueTournamentSetup({
-          tournament,
-          tournamentMatch: findMatch(bracket, `${tournamentSlug}-r1-m1`),
-          entrantCount: signups.length,
-        });
-      } catch (error) {
-        return linkedLeagueError(error);
-      }
-      const savedBracket = await saveBracket(bracket);
+        try {
+          // League fixtures are intentionally one assigned head-to-head event in
+          // this release. Tournament-placement points require a separately
+          // approved and versioned scoring contract.
+          await validateLinkedLeagueTournamentSetup({
+            tournament,
+            tournamentMatch: findMatch(bracket, `${tournamentSlug}-r1-m1`),
+            entrantCount: signups.length,
+          });
+        } catch (error) {
+          return linkedLeagueError(error);
+        }
+        const savedBracket = await commit(() => saveBracket(bracket, { onlyIfNew: true }));
+        if (savedBracket.modified === false) return json(409, { error: 'Bracket already committed.' });
 
-      return json(201, { ok: true, bracket: savedBracket });
+        return json(201, { ok: true, bracket: savedBracket });
+      });
     }
 
     if (payload.action === 'reset') {
@@ -1199,12 +1193,14 @@ export async function handleTournamentBracketEvent(event) {
         return adminCheck.error;
       }
 
-      const existing = await loadBracket(tournamentSlug);
-      if (existing?.euchreLeagueAssignment) return json(409, { error: 'League game brackets cannot be reset manually.', code: 'league_managed_bracket' });
+      return await guardResponse(tournamentSlug, json, async commit => {
+        const existing = await loadBracket(tournamentSlug);
+        if (existing?.euchreLeagueAssignment) return json(409, { error: 'League game brackets cannot be reset manually.', code: 'league_managed_bracket' });
 
-      await deleteBracket(tournamentSlug);
+        await commit(() => deleteBracket(tournamentSlug));
 
-      return json(200, { ok: true, bracket: null });
+        return json(200, { ok: true, bracket: null });
+      });
     }
 
     if (payload.action === 'report-winner') {

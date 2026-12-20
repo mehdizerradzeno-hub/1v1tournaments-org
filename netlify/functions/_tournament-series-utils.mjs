@@ -1,3 +1,6 @@
+import { rosterStore } from './_roster-storage.mjs';
+import { withRegistrationGuard } from './_registration-guard.mjs';
+import { activeRegistration } from './_standard-registration.mjs';
 import { createHash } from 'node:crypto';
 
 import { accountCanonicalId, cleanText, getStoreWithFallback } from './_account-utils.mjs';
@@ -40,10 +43,10 @@ function actorId(account, fallback = 'host-token') {
 
 function getStores(options = {}) {
   return {
-    bracketStore: options.bracketStore || getStoreWithFallback(BRACKET_STORE_NAME),
-    eventStore: options.eventStore || getStoreWithFallback(EVENT_STORE_NAME),
-    seriesStore: options.seriesStore || getStoreWithFallback(TOURNAMENT_SERIES_STORE_NAME),
-    signupStore: options.signupStore || getStoreWithFallback(SIGNUP_STORE_NAME),
+    bracketStore: options.bracketStore || getStoreWithFallback(BRACKET_STORE_NAME, { consistency: 'strong' }),
+    eventStore: options.eventStore || rosterStore(EVENT_STORE_NAME),
+    seriesStore: options.seriesStore || rosterStore(TOURNAMENT_SERIES_STORE_NAME),
+    signupStore: options.signupStore || getStoreWithFallback(SIGNUP_STORE_NAME, { consistency: 'strong' }),
   };
 }
 
@@ -303,7 +306,9 @@ async function occurrenceLock(record, stores, now) {
     stores.bracketStore.get(eventKey(record.slug), { type: 'json' }),
   ]);
 
-  if ((signupList?.blobs || []).length > 0) return 'registered';
+  for (const blob of signupList?.blobs || []) {
+    if (activeRegistration(await stores.signupStore.get(blob.key, { type: 'json' }))) return 'registered';
+  }
   if (bracket) return 'bracketed';
   return '';
 }
@@ -480,58 +485,62 @@ export async function applyTournamentSeriesOperation(payload = {}, account = nul
   const applied = [];
   const skipped = [...preview.skipped];
   for (const change of preview.eligible) {
-    const currentEvent = await readWithEtag(stores.eventStore, eventKey(change.slug));
-    const existing = currentEvent?.data;
+    const applyChange = async (commit = operation => operation()) => {
+      const currentEvent = await readWithEtag(stores.eventStore, eventKey(change.slug));
+      const existing = currentEvent?.data;
 
-    if (existing?.seriesRevision === nextRevision) {
-      applied.push(change.slug);
-      continue;
-    }
-
-    const lockReason = await occurrenceLock(existing, stores, new Date(options.now || Date.now()));
-    if (lockReason) {
-      skipped.push({ localDate: change.localDate, reason: lockReason, slug: change.slug });
-      continue;
-    }
-
-    const cancelled = preview.action.startsWith('cancel');
-    const next = {
-      ...existing,
-      ...change.after,
-      cancelledAt: cancelled ? now : existing.cancelledAt,
-      cancelledBy: cancelled ? actorId(account) : existing.cancelledBy,
-      recurrence: {
-        ...(existing.recurrence || {}),
-        cancelledAt: cancelled ? now : existing.recurrence?.cancelledAt,
-        cancelledBy: cancelled ? actorId(account) : existing.recurrence?.cancelledBy,
-        localTime: change.after.localTime || existing.recurrence?.localTime,
-      },
-      seriesRevision: nextRevision,
-      updatedAt: now,
-    };
-    const saved = await conditionalWrite(stores.eventStore, eventKey(change.slug), next, {
-      metadata: {
-        date: next.date,
-        gameSlug: next.gameSlug,
-        seriesId: next.seriesId,
-        seriesLocalDate: next.seriesLocalDate,
-        status: next.status,
-        tournamentSlug: next.slug,
-      },
-      onlyIfMatch: currentEvent.etag,
-    });
-
-    if (!saved.modified) {
-      const concurrent = await loadHostedTournamentRecord(change.slug, { store: stores.eventStore });
-      if (concurrent?.seriesRevision === nextRevision) {
+      if (existing?.seriesRevision === nextRevision) {
         applied.push(change.slug);
-      } else {
-        skipped.push({ localDate: change.localDate, reason: 'concurrent-change', slug: change.slug });
+        return;
       }
-      continue;
-    }
 
-    applied.push(change.slug);
+      const lockReason = await occurrenceLock(existing, stores, new Date(options.now || Date.now()));
+      if (lockReason) {
+        skipped.push({ localDate: change.localDate, reason: lockReason, slug: change.slug });
+        return;
+      }
+
+      const cancelled = preview.action.startsWith('cancel');
+      const next = {
+        ...existing,
+        ...change.after,
+        cancelledAt: cancelled ? now : existing.cancelledAt,
+        cancelledBy: cancelled ? actorId(account) : existing.cancelledBy,
+        recurrence: {
+          ...(existing.recurrence || {}),
+          cancelledAt: cancelled ? now : existing.recurrence?.cancelledAt,
+          cancelledBy: cancelled ? actorId(account) : existing.recurrence?.cancelledBy,
+          localTime: change.after.localTime || existing.recurrence?.localTime,
+        },
+        seriesRevision: nextRevision,
+        updatedAt: now,
+      };
+      const saved = await commit(() => conditionalWrite(stores.eventStore, eventKey(change.slug), next, {
+        metadata: {
+          date: next.date,
+          gameSlug: next.gameSlug,
+          seriesId: next.seriesId,
+          seriesLocalDate: next.seriesLocalDate,
+          status: next.status,
+          tournamentSlug: next.slug,
+        },
+        onlyIfMatch: currentEvent.etag,
+      }));
+
+      if (!saved.modified) {
+        const concurrent = await loadHostedTournamentRecord(change.slug, { store: stores.eventStore });
+        if (concurrent?.seriesRevision === nextRevision) {
+          applied.push(change.slug);
+        } else {
+          skipped.push({ localDate: change.localDate, reason: 'concurrent-change', slug: change.slug });
+        }
+        return;
+      }
+
+      applied.push(change.slug);
+    };
+    if (options.eventStore) await applyChange();
+    else await withRegistrationGuard(change.slug, applyChange);
   }
 
   const current = await readWithEtag(stores.seriesStore, key);

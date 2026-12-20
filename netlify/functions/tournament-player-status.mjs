@@ -1,3 +1,4 @@
+import { activeRegistration, ownsSignup, registrationStore } from './_standard-registration.mjs';
 import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 import { assignedPilotSeat, hiddenTournament, isPrivateEvent, mayViewSlug } from './_tournament-access.mjs';
 import { venueRequest } from './_tournament-roster.mjs';
@@ -160,7 +161,7 @@ function isPlayerEliminated(bracket, playerMatches, signup) {
 }
 
 export async function loadTournamentSignups(tournamentSlug, options = {}) {
-  const store = options.store || getStoreWithFallback('tournament-signups');
+  const store = options.store || registrationStore();
   const listedPages = store.list({ prefix: `${tournamentSlug}/`, paginate: true });
   const pages = typeof listedPages?.[Symbol.asyncIterator] === 'function'
     ? listedPages
@@ -174,7 +175,7 @@ export async function loadTournamentSignups(tournamentSlug, options = {}) {
     }
   }
 
-  return signups.filter((signup) => signup && !isHostSignup(signup)).sort((first, second) => {
+  return signups.filter((signup) => activeRegistration(signup) && !isHostSignup(signup)).sort((first, second) => {
     return String(first.createdAt || '').localeCompare(String(second.createdAt || ''));
   });
 }
@@ -449,7 +450,9 @@ export async function handleTournamentPlayerStatusEvent(event) {
       loadTournamentSignups(tournamentSlug),
       loadBracket(tournamentSlug),
     ]);
-    const signup = signups.find((item) => signupMatchesAccount(item, account)) || null;
+    const signup = signups.find(item => bracket
+      ? signupMatchesAccount(item, account)
+      : ownsSignup(item, account)) || null;
     const matchStatus = findPlayerMatchStatus(bracket, signup);
     const nextStep = signup ? matchStatus.nextStep : 'sign-up';
 

@@ -1,4 +1,4 @@
-import { connectLambda } from '@netlify/blobs';
+import { handleNetlifyWebRequest } from './_netlify-web-handler.mjs';
 
 import { cleanText } from './_account-utils.mjs';
 import { requireTournamentAdmin } from './_host-auth.mjs';
@@ -21,8 +21,7 @@ function json(statusCode, body) {
   return { statusCode, headers, body: JSON.stringify(body) };
 }
 
-export async function handler(event) {
-  if (event.blobs) connectLambda(event);
+export async function handleTournamentSeriesEvent(event) {
   if (event.httpMethod === 'OPTIONS') return json(204, {});
 
   const adminCheck = await requireTournamentAdmin(event);
@@ -75,4 +74,8 @@ export async function handler(event) {
     console.error('Tournament series operation failed', error);
     return json(400, { error: error instanceof Error ? error.message : 'Tournament series operation failed.' });
   }
+}
+
+export default function netlifyHandler(request) {
+  return handleNetlifyWebRequest(request, handleTournamentSeriesEvent);
 }
