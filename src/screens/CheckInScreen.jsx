@@ -1,4 +1,6 @@
 import RegistrationWithdrawal from '../components/RegistrationWithdrawal.jsx';
+import { SponsorRecognition } from '../components/SponsorRecognition.jsx';
+import Ten20Flyer from '../components/Ten20Flyer.jsx';
 import VenueScreen from './VenueScreen.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -1096,6 +1098,8 @@ export default function CheckInScreen({ slug, initialAccountMode = 'create', ent
       ]}
       subtitle={`${game?.name || 'Tournament'} • ${formatDateLine(visibleTournament.date, visibleTournament.timeZone, visibleTournament.timeZoneLabel)}`}
       title={`Join ${visibleTournament.title}`}>
+      <Ten20Flyer event={visibleTournament} />
+      <SponsorRecognition eventSlug={visibleTournament.slug} gameSlug={visibleTournament.gameSlug} compact />
       <Section
         description={hasSignupConfirmation
           ? 'Your seat is saved. The next useful action is My Match after the host seeds the bracket.'

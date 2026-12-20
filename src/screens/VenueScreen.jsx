@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TournamentInvite } from '../components/TournamentInvite.jsx';
+import { SponsorRecognition } from '../components/SponsorRecognition.jsx';
+import Ten20Flyer from '../components/Ten20Flyer.jsx';
 import { Platform, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { ActionButton } from '../components/hub-ui.jsx';
 import { buildTournamentAccountPath, signOutAccountConnectSession, watchVenueSignOut, resolveTournamentAccountDestination } from '../lib/accountConnect.js';
@@ -303,6 +305,8 @@ export default function VenueScreen({ event, account, verification, admin = fals
       </View>
       {logoutError ? <Text accessibilityRole="alert" style={s.date}>{logoutError}</Text> : null}
       <Text style={s.title}>{event.title}</Text>
+      <Ten20Flyer event={event} />
+      <SponsorRecognition eventSlug={event.slug} gameSlug={event.gameSlug} compact />
       {Platform.OS === 'web' && !admin && <div className="pv" style={{
         '--gold':gold, '--muted':muted, '--line':'#38342d', '--surface':'#171719', padding:0, margin:0,
       }}><TournamentInvite event={event} accepting={Boolean(data.open)}/></div>}

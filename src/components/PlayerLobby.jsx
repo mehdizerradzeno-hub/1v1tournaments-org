@@ -7,6 +7,7 @@ import CheckInScreen, { includeConfirmedSignup } from '../screens/CheckInScreen.
 import { EventDate, EventSuit } from './PlayerDirectory.jsx';
 import { Icon } from './TableArt.jsx';
 import { TournamentInvite } from './TournamentInvite.jsx';
+import { getConfirmedSponsors } from '../lib/sponsorPresentation.js';
 
 function MatchLink({ slug, match, refresh }) {
   const pending = useRef(false);
@@ -103,6 +104,7 @@ export function PlayerLobby({ event, game, summary, status, bracket, bracketStat
     ? <RegistrationWithdrawal key={own.id} tournament={event} signup={own} onWithdrawn={onWithdrawn}/> : null;
   const badge = complete ? 'Completed' : live ? 'Live now' : bracket ? 'Bracket published' : effective.label;
   const accepting = !complete && effective.value === 'open' && !summary.error && !bracketState.error && !summary.loading && !bracketState.loading;
+  const confirmedSponsors = getConfirmedSponsors({ eventSlug: event.slug, gameSlug: event.gameSlug });
   function jump(tab) {
     onSelect(tab);
     globalThis.document?.getElementById('pv-details')?.scrollIntoView({ block: 'start' });
@@ -141,6 +143,16 @@ export function PlayerLobby({ event, game, summary, status, bracket, bracketStat
             <li key={i}><span>{step.time}</span>{step.label}</li>
           )}</ul>}
           {!event.detail && !event.agenda?.length && <p>{event.format || game.name}</p>}
+          {confirmedSponsors.length ? <section className="pv-sponsor-recognition" aria-labelledby="pv-confirmed-sponsors">
+            <div className="pv-kicker"><span/>Confirmed sponsors</div>
+            <h2 id="pv-confirmed-sponsors">Partners supporting this event</h2>
+            <div className="pv-sponsor-grid">{confirmedSponsors.map(sponsor => (
+              <a className="pv-sponsor-card" href={sponsor.website} key={sponsor.id} target="_blank" rel="noreferrer">
+                {sponsor.logoUrl ? <img src={sponsor.logoUrl} alt={sponsor.logoAlt} /> : <span className="pv-sponsor-mark">{sponsor.name.slice(0, 1)}</span>}
+                <span><strong>{sponsor.name}</strong><small>{sponsor.tier} · Visit website</small></span>
+              </a>
+            ))}</div>
+          </section> : null}
         </>}
         {activeTab === 'info' && info}
         {activeTab === 'roster' && (summary.error ? <button className="pv-link" onClick={refresh}>Retry roster</button> :
