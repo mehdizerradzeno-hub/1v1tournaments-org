@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { setEnvironmentContext } from '@netlify/blobs';
-import { handleTournamentSignupEvent } from '../netlify/functions/tournament-signup.mjs';
+import { previousSignup } from '../integration/previousSignup.mjs';
+import { handleTournamentSignupEvent as pausedSignup } from '../netlify/functions/tournament-signup.mjs';
 import { handleTournamentBracketEvent } from '../netlify/functions/tournament-bracket.mjs';
 import { handleTournamentPilotEvent } from '../netlify/functions/tournament-pilot.mjs';
 import { handleTournamentSettingsEvent } from '../netlify/functions/tournament-settings.mjs';
@@ -74,8 +76,13 @@ function fixture(t, gameSlug, cap = 2) {
     httpMethod: payload ? 'POST' : 'GET', headers: admin ? { authorization: 'Bearer ' + token } : {},
     queryStringParameters: { slug }, body: payload && JSON.stringify({ tournamentSlug: slug, ...payload }),
   });
+  let writer = previousSignup;
+  const pause = () => { writer = pausedSignup; };
+  const card = async account => JSON.parse((await writer({
+    httpMethod: 'GET', headers: {}, queryStringParameters: { slug, view: 'card' },
+  }, { getAccountFromEvent: async () => account })).body);
   const call = async (account, payload) => {
-    const res = await handleTournamentSignupEvent(request(payload), { getAccountFromEvent: async () => account });
+    const res = await writer(request(payload), { getAccountFromEvent: async () => account });
     return { status: res.statusCode, ...JSON.parse(res.body) };
   };
   const join = (i, previousSignupId) => call(accounts[i], { previousSignupId });
@@ -83,7 +90,7 @@ function fixture(t, gameSlug, cap = 2) {
   const generate = () => handleTournamentBracketEvent(request({ action: 'generate', allowEarly: true }, true));
   const roster = () => loadTournamentSignups(slug);
   const rows = () => [...data.entries()].filter(([k]) => k.startsWith('tournament-signups/')).map(([, v]) => JSON.parse(v.body));
-  return { event, seed, mail, slug, call, join, leave, generate, roster, rows, request, data };
+  return { pause, card, event, seed, mail, slug, call, join, leave, generate, roster, rows, request, data };
 }
 
 for (const game of ['spades', 'euchre']) {
@@ -182,7 +189,7 @@ for (const game of ['spades', 'euchre']) {
     const id = (await f.join(0)).signup.id;
     await f.join(1);
     await f.join(2);
-    await f.leave(0, id);
+    assert.equal((await f.leave(0, id)).status, 200);
     const report = await runTournamentReminders();
     assert.equal(report.sent, 2);
     assert.deepEqual(f.mail.sort(), [accounts[1].email, accounts[2].email]);
@@ -232,14 +239,12 @@ test('Uncertain writes keep the guard closed, read failures release it', async t
 
 test('Homepage cards report only counts and authenticated ownership', async t => {
   const f = fixture(t, 'euchre');
-  const card = async account => JSON.parse((await handleTournamentSignupEvent({
-    httpMethod: 'GET', headers: {}, queryStringParameters: { slug: f.slug, view: 'card' },
-  }, { getAccountFromEvent: async () => account })).body);
+  const { card } = f;
   const first = (await f.join(0)).signup;
   assert.deepEqual(await card(accounts[0]), { ok: true, registered: true, signupCount: 1 });
   assert.deepEqual(await card(null), { ok: true, registered: false, signupCount: 1 });
   assert.deepEqual(await card(accounts[1]), { ok: true, registered: false, signupCount: 1 });
-  await f.leave(0, first.id);
+  assert.equal((await f.leave(0, first.id)).status, 200);
   assert.deepEqual(await card(accounts[0]), { ok: true, registered: false, signupCount: 0 });
 });
 
@@ -248,15 +253,18 @@ test('Delayed reminder plan rechecks the original signup under the guard', async
   const { signup } = await f.join(0);
   const fetchFixture = globalThis.fetch;
   let injected = false;
+  let departure;
   globalThis.fetch = async (input, init) => {
     if (!injected && String(input).includes('site:tournament-reminders/')) {
       injected = true;
-      assert.equal((await f.leave(0, signup.id)).status, 200);
+      departure = await f.leave(0, signup.id);
+      assert.equal(departure.status, 200);
     }
     return fetchFixture(input, init);
   };
   const result = await runTournamentReminders();
   assert.ok(injected);
+  assert.equal(departure.status, 200); // A provider retry must not hide a failed injection.
   assert.equal(result.queued, 1);
   assert.equal(result.sent, 0);
   assert.deepEqual(f.mail, []);
@@ -293,12 +301,12 @@ for (const game of ['spades', 'euchre']) {
   test(game + ' | reminder workers serialize receipts and rejoining keeps delivery identity', async t => {
     const f = fixture(t, game);
     const id = (await f.join(0)).signup.id;
-    await f.leave(0, id);
+    assert.equal((await f.leave(0, id)).status, 200);
     assert.equal((await runTournamentReminders()).sent, 0);
     const second = (await f.join(0, id)).signup.id;
     const reports = await Promise.all([runTournamentReminders(), runTournamentReminders()]);
     assert.equal(reports[0].sent + reports[1].sent, 1);
-    await f.leave(0, second);
+    assert.equal((await f.leave(0, second)).status, 200);
     await f.join(0, second);
     assert.equal((await runTournamentReminders()).sent, 0);
     assert.deepEqual(f.mail, [accounts[0].email]);
@@ -347,7 +355,7 @@ for (const game of ['spades', 'euchre']) {
   test(game + ' | account barrier protects first join and withdrawn generations across retries', async t => {
     const f = fixture(t, game);
     const id = (await f.join(0)).signup.id;
-    await f.leave(0, id);
+    assert.equal((await f.leave(0, id)).status, 200);
     const pending = await retireRegistrationAccount(retiring, 'first');
     assert.equal(await retireRegistrationAccount(retiring, 'second'), pending);
     assert.equal((await f.join(0, id)).code, 'registration_retired');
@@ -363,7 +371,7 @@ for (const game of ['spades', 'euchre']) {
   test(game + ' | interrupted anonymous move resumes exactly once after manual reconciliation', async t => {
     const f = fixture(t, game);
     const id = (await f.join(0)).signup.id;
-    await f.leave(0, id);
+    assert.equal((await f.leave(0, id)).status, 200);
     const store = registrationStore();
     const interrupted = {
       ...store,
@@ -420,4 +428,131 @@ test('legacy email-only membership retains its event key and generation after re
   assert.equal(row.contactEmail, '');
   assert.equal(row.notes, '');
   assert.equal((await f.roster()).length, 1);
+});
+
+// Start from committed R8.2 departures. Only the handler changes at cutover.
+// Keep the SDK, event, generations, reminder receipts and guards in place.
+for (const game of ['spades', 'euchre']) {
+  test(game + ' | pause refuses active withdrawals and preserves history, counts and re-entry', async t => {
+    const f = fixture(t, game);
+    const former = await f.join(0);
+    const staying = await f.join(1);
+    assert.equal(staying.summary.canWithdraw, true);
+    assert.equal(staying.summary.full, true);
+    const id = former.signup.id;
+    assert.equal((await f.leave(0, id)).status, 200);
+    const before = f.rows();
+    const history = before.find(r => r.id === id).withdrawals;
+    assert.equal(history.length, 1);
+    f.pause();
+    const summary = await f.call(accounts[1]);
+    assert.equal(summary.canWithdraw, false);
+    assert.equal(summary.full, false);
+    assert.equal(summary.signupCount, 1);
+    assert.deepEqual(summary.signups.map(r => r.id), [staying.signup.id]);
+    assert.deepEqual(await f.card(accounts[0]), { ok: true, registered: false, signupCount: 1 });
+    assert.deepEqual(await f.card(accounts[1]), { ok: true, registered: true, signupCount: 1 });
+    assert.equal((await f.call(accounts[0])).previousSignupId, id);
+    assert.equal((await f.leave(0, id)).status, 200); // Idempotent acknowledgement only.
+    const blocked = await f.leave(1, staying.signup.id);
+    assert.equal(blocked.status, 409);
+    assert.equal(blocked.code, 'registration_changed');
+    assert.equal((await f.join(0)).status, 409);
+    assert.deepEqual(f.rows(), before);
+    const again = await f.join(0, id);
+    assert.equal(again.status, 201);
+    assert.notEqual(again.signup.id, id);
+    assert.equal(again.summary.canWithdraw, false);
+    assert.equal(again.summary.full, true);
+    assert.equal(again.summary.signupCount, 2);
+    assert.equal((await f.join(2)).code, 'tournament_full');
+    assert.equal((await f.leave(0, id)).status, 409);
+    assert.equal((await f.leave(0, again.signup.id)).status, 409);
+    assert.deepEqual(f.rows().find(r => r.id === again.signup.id).withdrawals, history);
+    assert.deepEqual(await f.card(accounts[0]), { ok: true, registered: true, signupCount: 2 });
+    assert.deepEqual((await f.roster()).map(r => r.id).sort(), [staying.signup.id, again.signup.id].sort());
+  });
+
+  test(game + ' | pause preserves reminder eligibility, prior receipts and bracket seats', async t => {
+    const f = fixture(t, game, 4);
+    const returning = (await f.join(0)).signup.id;
+    assert.equal((await runTournamentReminders()).sent, 1);
+    assert.equal((await f.leave(0, returning)).status, 200);
+    const departed = (await f.join(1)).signup.id;
+    assert.equal((await f.leave(1, departed)).status, 200);
+    const active = (await f.join(2)).signup.id;
+    f.pause();
+    const rejoin = await f.join(0, returning);
+    assert.equal(rejoin.status, 201);
+    const fresh = await f.join(3);
+    assert.equal(fresh.status, 201);
+    assert.equal(fresh.summary.canWithdraw, false);
+    const reports = await Promise.all([runTournamentReminders(), runTournamentReminders()]);
+    assert.equal(reports[0].sent + reports[1].sent, 2);
+    assert.deepEqual(f.mail.sort(), [accounts[0].email, accounts[2].email, accounts[3].email]);
+    assert.equal((await runTournamentReminders()).sent, 0);
+    const [generated, refused] = await Promise.all([f.generate(), f.leave(2, active)]);
+    assert.equal(refused.status, 409);
+    assert.equal(generated.statusCode, 201);
+    const expected = [rejoin.signup.id, active, fresh.signup.id].sort();
+    assert.deepEqual(JSON.parse(generated.body).bracket.participants.map(p => p.id).sort(), expected);
+    assert.deepEqual((await f.roster()).map(r => r.id).sort(), expected);
+    assert.equal(f.rows().find(r => r.id === departed).status, 'withdrawn');
+  });
+
+  test(game + ' | pause protects checked-in seats during an organizer lock', async t => {
+    const f = fixture(t, game);
+    const id = (await f.join(0)).signup.id;
+    const store = registrationStore();
+    await store.setJSON((await store.list()).blobs[0].key, { ...f.rows()[0], status: 'checked-in' });
+    const before = f.rows();
+    assert.equal((await f.call(accounts[0])).canWithdraw, true);
+    f.pause();
+    assert.equal((await f.call(accounts[0])).canWithdraw, false);
+    const [lock, leave] = await Promise.all([
+      handleTournamentSettingsEvent(f.request({ registrationStatus: 'closed', date: f.event.date }, true)),
+      f.leave(0, id),
+    ]);
+    assert.equal(lock.statusCode, 200);
+    assert.equal(leave.status, 409);
+    assert.equal((await f.join(1)).status, 403);
+    assert.deepEqual(f.rows(), before);
+  });
+
+  test(game + ' | pause keeps historical withdrawals inactive through account deletion and retry', async t => {
+    const f = fixture(t, game);
+    const id = (await f.join(0)).signup.id;
+    assert.equal((await f.leave(0, id)).status, 200);
+    const history = f.rows()[0].withdrawals;
+    f.pause();
+    const next = (await f.join(1)).signup.id;
+    const retired = await retireRegistrationAccount(retiring, 'deleted');
+    assert.equal((await f.join(0, id)).code, 'registration_retired');
+    assert.equal(await anonymizeTournamentSignups(identity, retired), 1);
+    await finishRegistrationRetirement(retiring);
+    assert.equal(await anonymizeTournamentSignups(identity, retired), 0);
+    const removed = f.rows().find(r => r.id === id);
+    assert.equal(removed.status, 'withdrawn');
+    assert.equal(removed.accountId, retired);
+    assert.deepEqual(removed.withdrawals, history);
+    assert.ok(!JSON.stringify(removed).includes(retiring.email));
+    assert.equal((await f.join(0)).code, 'registration_retired');
+    assert.deepEqual((await f.roster()).map(r => r.id), [next]);
+    assert.deepEqual(await f.card(accounts[1]), { ok: true, registered: true, signupCount: 1 });
+  });
+}
+
+test('both standard withdrawal controls require the server permission', async () => {
+  const source = path => readFile(new URL('../src/' + path, import.meta.url), 'utf8');
+  const lobby = await source('components/PlayerLobby.jsx');
+  const details = await source('screens/TournamentScreen.jsx');
+  const checkIn = await source('screens/CheckInScreen.jsx');
+  assert.match(details, /canWithdraw: result\.canWithdraw/);
+  assert.match(lobby, /&& summary\.canWithdraw && own\?\.id\s*\? <RegistrationWithdrawal/);
+  assert.match(checkIn, /canWithdraw: result\.canWithdraw/);
+  assert.match(checkIn, /canWithdraw: result\.summary\?\.canWithdraw/);
+  assert.match(checkIn, /&& signupSummary\.canWithdraw && confirmedSignup\.id && account && \(\s*<RegistrationWithdrawal/);
+  for (const surface of [lobby, checkIn]) {
+    assert.equal(surface.match(/<RegistrationWithdrawal\b/g)?.length, 1);
+  }
 });

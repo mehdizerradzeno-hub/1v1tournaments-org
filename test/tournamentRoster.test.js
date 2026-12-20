@@ -149,3 +149,40 @@ test('only organizers can inspect claimed game usernames and conflicting partici
   assert.equal(queries.at(-1), 'ROLLBACK');
   assert.ok(!queries.some(sql => sql.startsWith('UPDATE') || sql.startsWith('INSERT INTO venue_actions')));
 });
+
+test('TEN20 participant and backup withdrawals still commit independently of the standard pause', async () => {
+  const f = fixture(slug);
+  for (const category of ['participant', 'backup']) {
+    const owner = f.account(1);
+    const signupId = randomUUID();
+    const requestId = randomUUID();
+    const seat = { id: signupId, account_id: owner.id, category, attendance: 'pending' };
+    const actions = [];
+    let departed = false;
+    const client = {
+      release() {},
+      async query(sql, args) {
+        if (sql.startsWith('SELECT * FROM venue_entries')) return { rows: departed ? [] : [seat] };
+        if (sql.startsWith('UPDATE venue_entries SET departure=')) {
+          assert.deepEqual(args, ['withdrawn', slug, signupId]);
+          departed = true;
+        }
+        if (sql.startsWith('INSERT INTO venue_actions')) actions.push(args);
+        if (sql === 'COMMIT') actions.push(sql);
+        return { rows: [], rowCount: 0 };
+      },
+    };
+    const reply = await venueRequest({ headers: { 'x-venue-account': owner.id } }, slug,
+      { action: 'withdraw', signupId, requestId }, false,
+      { account: () => owner, event: () => f.event, pool: { connect: () => client } });
+    assert.equal(reply.statusCode, 200, reply.body);
+    assert.equal(departed, true);
+    assert.equal(actions.length, 2);
+    assert.deepEqual(actions[0].slice(0, 5), [slug, 1, 'player:' + owner.id, requestId, 'withdraw']);
+    assert.equal(actions[0][5].signupId, signupId);
+    assert.equal(actions[1], 'COMMIT');
+    const result = JSON.parse(reply.body);
+    assert.deepEqual(result.signups, []);
+    assert.equal(result.participant + result.backup, 0);
+  }
+});

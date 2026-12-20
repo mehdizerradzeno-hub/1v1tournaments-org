@@ -108,7 +108,10 @@ export function publicSignup(signup, currentAccount = null) {
   };
 }
 
+const withdrawalsPaused = true;
+
 function withdrawable(row) {
+  if (withdrawalsPaused) return false;
   return row?.id && !isHostSignup(row) && !row.category
     && ['registered', 'checked-in', 'checked_in', 'checkedin'].includes(cleanText(row.status || 'registered').toLowerCase());
 }
